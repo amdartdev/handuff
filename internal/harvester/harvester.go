@@ -1,0 +1,39 @@
+package harvester
+
+import "time"
+
+// ToolCall represents a tool action performed by an agent.
+type ToolCall struct {
+	ToolName string         `json:"tool_name"`
+	Args     map[string]any `json:"args,omitempty"`
+	Status   string         `json:"status,omitempty"` // "DONE", "ERROR"
+	Output   string         `json:"output,omitempty"`
+}
+
+// SessionState encapsulates the recovered working memory of an active agent session.
+type SessionState struct {
+	SourceHarness string    `json:"source_harness"` // "antigravity", "codex", "claude", "cursor"
+	WorkspaceDir  string    `json:"workspace_dir"`
+	LastUpdated   time.Time `json:"last_updated"`
+
+	// Task Understanding
+	Goal        string   `json:"goal"`
+	Decisions   []string `json:"decisions"`
+	LastErrors  []string `json:"last_errors"`
+	NextAction  string   `json:"next_action"`
+
+	// Working Set
+	ActiveFiles []string `json:"active_files"`
+	GitDiff     string   `json:"git_diff,omitempty"`
+
+	// Metrics
+	TokensBurned  int     `json:"tokens_burned,omitempty"`
+	EstimatedCost float64 `json:"estimated_cost,omitempty"`
+}
+
+// Harvester defines the contract for reading session traces of a specific agent harness.
+type Harvester interface {
+	Name() string
+	Detect(workspaceDir string) (bool, string, error) // Returns true and session ID/path if found
+	Harvest(workspaceDir string) (*SessionState, error)
+}

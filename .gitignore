@@ -1,0 +1,14 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+handuff
+
+# Go build cache
+.gocache/
+
+# OS metadata
+.DS_Store
+Thumbs.db
