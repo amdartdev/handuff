@@ -1,0 +1,58 @@
+package handuff
+
+import "time"
+
+// SessionSummary provides metadata about a detected session.
+type SessionSummary struct {
+	SessionID   string    `json:"session_id"`
+	Harness     string    `json:"harness"` // "antigravity", "codex", "claude", "cursor"
+	Workspace   string    `json:"workspace"`
+	LastActive  time.Time `json:"last_active"`
+	TokenBurn   int       `json:"token_burn"`
+	CostEstUSD  float64   `json:"cost_est_usd"`
+}
+
+// SessionStatus is the full runtime state returned to any UI.
+type SessionStatus struct {
+	ActiveSession *SessionSummary `json:"active_session,omitempty"`
+	Goal          string          `json:"goal,omitempty"`
+	ActiveFiles   []string        `json:"active_files"`
+	GitBranch     string          `json:"git_branch,omitempty"`
+	DirtyCount    int             `json:"dirty_count"`
+	LastErrors    []string        `json:"last_errors,omitempty"`
+	NextAction    string          `json:"next_action,omitempty"`
+}
+
+// HandoffRequest specifies parameters for brief generation.
+type HandoffRequest struct {
+	WorkspaceDir string `json:"workspace_dir"`
+	TargetAgent  string `json:"target_agent"` // e.g. "codex", "claude", "cursor"
+	IncludeDiff  bool   `json:"include_diff"`
+	MaxDiffLines int    `json:"max_diff_lines"`
+}
+
+// HandoffResponse contains the generated brief and metadata.
+type HandoffResponse struct {
+	BriefMarkdown string          `json:"brief_markdown"`
+	TokenEstimate int             `json:"token_estimate"`
+	SourceHarness string          `json:"source_harness"`
+	TargetAgent   string          `json:"target_agent"`
+	Session       *SessionSummary `json:"session"`
+}
+
+// EventType defines real-time event categories for reactive UIs.
+type EventType string
+
+const (
+	EventSessionUpdated    EventType = "SESSION_UPDATED"
+	EventTokenBurnSpike    EventType = "TOKEN_BURN_SPIKE"
+	EventRateLimitApproaching EventType = "RATE_LIMIT_APPROACHING"
+	EventFileModified      EventType = "FILE_MODIFIED"
+)
+
+// Event is pushed over SSE / WebSocket / Channel to keep any UI reactive.
+type Event struct {
+	Type      EventType   `json:"type"`
+	Timestamp time.Time   `json:"timestamp"`
+	Payload   any         `json:"payload"`
+}

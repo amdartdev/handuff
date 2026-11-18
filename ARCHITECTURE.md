@@ -1,81 +1,92 @@
-# Handuff Architecture & Technical Specification
+# Handuff Architecture & UI-Agnostic Design
 
-## 1. System Pipeline
+Handuff is architected around **Hexagonal / Ports & Adapters Architecture**. The core domain logic is completely divorced from the terminal, stdin/stdout, and filesystem side-effects, making it trivial to pair with **any UI layer**:
+
+1. **Native Desktop Apps**: [Wails](https://wails.io) (Go + React/Vue/Svelte), [Tauri](https://tauri.app) (Rust/Web frontend invoking `handuff`), Fyne.
+2. **Menu Bar / System Tray**: macOS / Windows tray app (via `getlantern/systray` or Tauri background tray).
+3. **Local Web UI**: Single-page dashboard (React/Svelte/Vanilla) connected over local REST/SSE daemon (`handuff serve`).
+4. **Terminal TUIs**: [Bubble Tea](https://github.com/charmbracelet/bubbletea) / Lip Gloss.
+5. **IDE Extensions / MCP**: VS Code extension or Model Context Protocol server communicating via JSON over stdin/stdout or HTTP.
+6. **Command-Line Interface (CLI)**: Fast, scriptable binary (`handuff`).
+
+---
+
+## 1. Architectural Layers
 
 ```
-[Local Environment]
-   ├── Antigravity Session Logs (~/.gemini/antigravity/brain/<id>/.../transcript.jsonl)
-   ├── Codex / Copilot CLI Traces (~/.codex/sessions/)
-   ├── Claude Code Traces (~/.claude/projects/)
-   └── Git Working Tree (.git/, git status, git diff)
-               │
-               ▼
-     [Harvester Layer]
-       - Finds active session for workspace
-       - Ingests tool calls, errors, user constraints
-       - Ingests dirty hunks & untracked files
-               │
-               ▼
-     [Distillation Engine]
-       - Deduplicates working files
-       - Filters conversational filler & noise
-       - Identifies last blocker & failed hypothesis
-       - Formats into targeted ~1k-1.5k token brief
-               │
-               ▼
-       [Output Layer]
-       ├── Native System Clipboard (Default)
-       ├── STDOUT (Piping into target CLI)
-       └── File (.handuff.md)
+                ┌─────────────────────────────────────────────────────────────┐
+                │                         UI LAYERS                           │
+                ├──────────────┬──────────────┬───────────────┬───────────────┤
+                │     CLI      │   Web / SSE  │ Desktop/Tray  │  IDE / MCP    │
+                │(cmd/handuff) │(handuff serve│(Wails / Tauri)│(JSON-RPC / SSE│
+                └───────┬──────┴──────┬───────┴───────┬───────┴───────┬───────┘
+                        │             │               │               │
+                        ▼             ▼               ▼               ▼
+           ┌──────────────────────────────────────────────────────────────────────┐
+           │                  INGRESS ADAPTERS & SERIALIZERS                      │
+           │        • Terminal Formatter  • HTTP/SSE Server  • JSON DTOs          │
+           └──────────────────────────────────┬───────────────────────────────────┘
+                                              │
+                                              ▼
+           ┌──────────────────────────────────────────────────────────────────────┐
+           │                     CORE SERVICE: pkg/handuff                        │
+           │                                                                      │
+           │  • GetStatus(ctx, dir) (*SessionStatus, error)                       │
+           │  • GenerateHandoff(ctx, req) (*HandoffResponse, error)               │
+           │  • Subscribe(ctx, dir) (<-chan Event, error) [Reactive SSE/Sockets]  │
+           └──────────────────┬───────────────────────────────┬───────────────────┘
+                              │                               │
+                              ▼                               ▼
+               ┌─────────────────────────────┐ ┌─────────────────────────────┐
+               │      HARVESTER PORTS        │ │    DISTILLATION ENGINE      │
+               │  • AntigravityHarvester     │ │  • Noise Filtering          │
+               │  • CodexHarvester           │ │  • Working Set Deduplication│
+               │  • ClaudeCodeHarvester      │ │  • Markdown Brief Template  │
+               │  • GitStateInspector        │ └─────────────────────────────┘
+               └─────────────────────────────┘
 ```
 
 ---
 
-## 2. On-Disk Trace Schemas & Discovery
+## 2. The 3 Ways to Pair Handuff with Any UI
 
-### A. Antigravity Harvester
-- **Directory**: `%USERPROFILE%\.gemini\antigravity\brain\`
-- **Resolution**:
-  1. Iterate subdirectories under `brain/` sorted by `LastWriteTime` descending.
-  2. Inspect `.system_generated\logs\transcript.jsonl`.
-  3. Verify that the transcript references paths in the current working directory or matches recent timestamps (< 2 hours).
-- **Extracted Fields**:
-  - `Goal`: The first user prompt or the latest major milestone instruction.
-  - `ToolCalls`: Calls to `edit_file`, `write_file`, `run_command`.
-  - `LastErrors`: Any `run_command` with non-zero exit codes or stderr output.
-  - `Decisions`: User turns containing keywords like "don't use", "instead of", "revert", "make sure".
+### Option A: The Universal HTTP & SSE Daemon (`handuff serve`)
+Any web-based UI (React, Svelte, Vue, Electron, or Tauri) connects to Handuff running as a lightweight local daemon on `127.0.0.1:4321`:
 
-### B. Git Engine (Ground Truth)
-- Commands executed:
-  - `git status --porcelain` -> Working set files (staged & unstaged).
-  - `git diff` -> Uncommitted active code modifications.
-  - `git log -n 3 --oneline` -> Context of recently landed commits.
+- `GET /api/status?dir=<workspacePath>`: Retrieves active session metrics, token burn, and git status.
+- `POST /api/handoff`: Body: `{"workspace_dir": "...", "target_agent": "codex"}` -> Returns generated brief.
+- `GET /api/events?dir=<workspacePath>`: Real-time **Server-Sent Events (SSE)** stream. Automatically pushes `TOKEN_BURN_SPIKE`, `RATE_LIMIT_APPROACHING`, and `SESSION_UPDATED` events to your frontend.
+
+### Option B: Direct Go Library Import (`pkg/handuff`)
+For Go-based desktop GUI frameworks like **Wails** or **Fyne**:
+```go
+import "handuff/pkg/handuff"
+
+svc := handuff.NewService()
+status, err := svc.GetStatus(context.Background(), "/path/to/project")
+// Direct memory call — zero IPC overhead, zero network sockets needed
+```
+
+### Option C: Machine-Readable JSON Subprocess (`--json`)
+For shell scripts, Alfred workflows, Raycast extensions, or lightweight wrapper apps:
+```bash
+$ handuff status --json
+$ handuff --target codex --json
+```
+Returns structured JSON on `stdout` without user-facing terminal banners or ANSI color codes.
 
 ---
 
-## 3. Distillation Engine Template
+## 3. Real-Time Reactive Event Stream
 
-The distilled output adheres to a strict information hierarchy:
+To prevent UIs from polling on intervals, `pkg/handuff` exposes typed event channels:
 
-```markdown
-# 🔄 HANDUFF: AGENT SESSION TRANSFER
-- Source: <SourceHarness> -> Target: <TargetHarness>
-- Project: <ProjectName>
-- Timestamp: <ISO8601>
-
-## 🎯 Active Goal & Intent
-<Extracted user goal and task definition>
-
-## 🛡️ Ground Rules & Invariants
-- <Key architectural decisions, constraints, or banned patterns>
-
-## 📂 Active Working Set
-- `<file-path>` (<MODIFIED / CREATED / ERROR>)
-
-## ⚠️ Last Blockers & Failed Attempts
-- <Last failing command, test failure, or compiler error>
-- <Approaches tried that failed>
-
-## ⏩ Next Immediate Action
-- <Next actionable instruction to resume flow without asking questions>
+```go
+type Event struct {
+    Type      EventType   `json:"type"`      // SESSION_UPDATED, TOKEN_BURN_SPIKE, RATE_LIMIT_APPROACHING
+    Timestamp time.Time   `json:"timestamp"`
+    Payload   any         `json:"payload"`
+}
 ```
+
+Any UI can subscribe to this stream over Go channels or SSE (`/api/events`) to show real-time burn gauges and trigger rate-limit warning banners before the model hits its quota wall.
