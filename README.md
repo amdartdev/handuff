@@ -2,7 +2,7 @@
 
 > **"Don't let rate limits cuff your workflow. Handuff your agent."**
 
-**Handuff** is a local Go CLI that turns Antigravity, Codex, or Claude Code session context and Git changes into a compact handoff brief when you need to switch coding agents.
+**Handuff** is a local Go CLI that turns Antigravity, Codex, Claude Code, or Cursor session context and Git changes into a compact handoff brief when you need to switch coding agents.
 
 ---
 
@@ -62,6 +62,7 @@ To hand off to Antigravity, run `handuff --target antigravity` and paste the cli
   - **Antigravity**: Matches the workspace through `conversation_summaries.db` and parses local session traces at `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`.
   - **Codex**: Parses local rollout files in `~/.codex/sessions/` or `$CODEX_HOME/sessions/` and matches the recorded working directory.
   - **Claude Code**: Parses local session transcripts in `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/` and matches the recorded working directory.
+  - **Cursor**: Reads the desktop app's local SQLite chat history in read-only mode and matches the workspace metadata. Set `HANDUFF_CURSOR_USER_DIR` to the Cursor `User` directory if it is outside the default OS config location. Cursor usage and billing data are unavailable in this integration.
   - **Claude Code and Cursor**: Planned session sources.
   - **Git Engine**: Collects changed files plus bounded staged and unstaged patch previews.
 - **Distiller**: Extracts user goals, constraints, modified working files, last error outputs, and next actionable steps into an LLM-optimized prompt.
@@ -82,6 +83,6 @@ To hand off to Antigravity, run `handuff --target antigravity` and paste the cli
   - [x] STDOUT piping (`handuff --print | codex`).
 - [ ] **Phase 3 (Expansion)**:
   - [x] Claude Code session transcript parser.
-  - [ ] Cursor session parser.
+  - [x] Cursor session parser.
   - System tray / menu-bar companion for macOS & Windows.
   - Predictive rate-limit alerts.

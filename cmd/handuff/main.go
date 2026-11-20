@@ -152,7 +152,11 @@ func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
 	fmt.Printf("• Project: %s\n", projectName)
 	if status.ActiveSession != nil {
 		fmt.Printf("• Active Harness: %s\n", status.ActiveSession.Harness)
-		fmt.Printf("• Tokens Burned: %d\n", status.ActiveSession.TokenBurn)
+		if status.ActiveSession.Harness == "cursor" && status.ActiveSession.TokenBurn == 0 {
+			fmt.Println("• Tokens Burned: unavailable")
+		} else {
+			fmt.Printf("• Tokens Burned: %d\n", status.ActiveSession.TokenBurn)
+		}
 		if status.ActiveSession.CostEstUSD > 0 {
 			fmt.Printf("• Estimated Cost: $%.4f\n", status.ActiveSession.CostEstUSD)
 		}

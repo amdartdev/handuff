@@ -34,6 +34,7 @@ func NewService() *DefaultService {
 			harvester.NewAntigravityHarvester(),
 			harvester.CodexHarvester{},
 			harvester.ClaudeHarvester{},
+			harvester.CursorHarvester{},
 		},
 		subs: make(map[string][]chan Event),
 	}

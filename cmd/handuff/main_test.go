@@ -33,10 +33,12 @@ func TestHandoffCLI(t *testing.T) {
 	home := filepath.Join(root, "home")
 	codexHome := filepath.Join(root, "codex")
 	claudeHome := filepath.Join(root, "claude")
+	cursorUser := filepath.Join(root, "Cursor User")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", codexHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	t.Setenv("HANDUFF_CURSOR_USER_DIR", cursorUser)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "unused-gitconfig"))
 
@@ -183,6 +185,62 @@ func TestHandoffCLI(t *testing.T) {
 		t.Fatalf("Claude status: %v\n%s\n%s", err, summary, out)
 	}
 
+	global := openCursorFixtureDB(t, filepath.Join(cursorUser, "globalStorage"), "cursorDiskKV")
+	for key, value := range map[string]string{
+		"composerData:target":   `{"fullConversationHeadersOnly":[{"bubbleId":"first","type":1},{"bubbleId":"reply","type":2},{"bubbleId":"last","type":1}]}`,
+		"bubbleId:target:first": `{"type":1,"text":"Correct Cursor goal"}`,
+		"bubbleId:target:reply": `{"type":2,"text":"Cursor assistant reply"}`,
+		"bubbleId:target:last":  `{"type":1,"text":"Finish Cursor follow-up"}`,
+		"composerData:other":    `{"conversation":[{"type":1,"text":"Wrong Cursor goal"}]}`,
+		"composerData:older":    `{"conversation":[{"type":1,"text":"Older Cursor goal"}]}`,
+	} {
+		if _, err := global.Exec(`INSERT INTO cursorDiskKV VALUES (?, ?)`, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := global.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		id, dir string
+		hour    int
+	}{{"target", workspace, 1}, {"other", root, 2}} {
+		dir := filepath.Join(cursorUser, "workspaceStorage", fixture.id)
+		path := filepath.ToSlash(fixture.dir)
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		uri := url.URL{Scheme: "file", Path: path}
+		metadata, err := json.Marshal(map[string]string{"folder": uri.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, filepath.Join(dir, "workspace.json"), string(metadata))
+		db := openCursorFixtureDB(t, dir, "ItemTable")
+		stamp := time.Date(2026, 2, 6, fixture.hour, 0, 0, 0, time.UTC).UnixMilli()
+		heads := []map[string]any{{"composerId": fixture.id, "lastUpdatedAt": stamp}}
+		if fixture.id == "target" {
+			heads = append(heads, map[string]any{"composerId": "older", "lastUpdatedAt": stamp - 1})
+		}
+		index, err := json.Marshal(map[string]any{"allComposers": heads})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO ItemTable VALUES ('composer.composerData', ?)`, index); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify("Correct Cursor goal", "Wrong Cursor goal")
+	if out, summary, err := run(workspace, "--print"); err != nil || !strings.Contains(out, "Finish Cursor follow-up") || strings.Contains(out, "Cursor assistant reply") {
+		t.Fatalf("Cursor handoff: %v\n%s\n%s", err, summary, out)
+	}
+	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: cursor") || !strings.Contains(out, "Tokens Burned: unavailable") || strings.Contains(out, "Estimated Cost") {
+		t.Fatalf("Cursor status: %v\n%s\n%s", err, summary, out)
+	}
+
 	unmatched := filepath.Join(root, "unmatched")
 	mkdir(t, unmatched)
 	if out, summary, err := run(unmatched, "workspace"); err != nil || strings.TrimSpace(out) != unmatched || summary != "" {
@@ -191,6 +249,20 @@ func TestHandoffCLI(t *testing.T) {
 	if _, summary, err := run(unmatched, "--print"); err == nil || !strings.Contains(summary, "no matching agent session") {
 		t.Fatalf("expected a clear workspace error, got %v\n%s", err, summary)
 	}
+}
+
+func openCursorFixtureDB(t *testing.T, dir, table string) *sql.DB {
+	t.Helper()
+	mkdir(t, dir)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "state.vscdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("CREATE TABLE " + table + " (key TEXT PRIMARY KEY, value BLOB)"); err != nil {
+		t.Fatal(err)
+	}
+	return db
 }
 
 func mkdir(t *testing.T, dir string) {

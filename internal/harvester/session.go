@@ -2,11 +2,41 @@ package harvester
 
 import (
 	"bufio"
+	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	_ "modernc.org/sqlite"
 )
+
+func openSessionDB(path string) (*sql.DB, error) {
+	path = filepath.ToSlash(path)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	return sql.Open("sqlite", uri.String())
+}
+
+func fileURIPath(value string) string {
+	uri, err := url.Parse(value)
+	if err != nil || uri.Scheme != "file" {
+		return ""
+	}
+	path := uri.Path
+	if uri.Host != "" && !strings.EqualFold(uri.Host, "localhost") {
+		if runtime.GOOS != "windows" {
+			return ""
+		}
+		path = "//" + uri.Host + path
+	} else if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+		path = path[1:]
+	}
+	return filepath.FromSlash(path)
+}
 
 func sameWorkspace(path, workspace string) bool {
 	if !filepath.IsAbs(path) || !filepath.IsAbs(workspace) {

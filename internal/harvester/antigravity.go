@@ -1,14 +1,10 @@
 package harvester
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
-	_ "modernc.org/sqlite"
-	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -49,12 +45,7 @@ func (a *AntigravityHarvester) Harvest(workspaceDir string) (*SessionState, erro
 	if _, err := os.Stat(database); err != nil {
 		return nil, err
 	}
-	path := filepath.ToSlash(database)
-	if runtime.GOOS == "windows" && !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := openSessionDB(database)
 	if err != nil {
 		return nil, err
 	}
@@ -92,20 +83,7 @@ func matchesWorkspaceURI(raw, workspaceDir string) bool {
 		return false
 	}
 	for _, value := range uris {
-		uri, err := url.Parse(value)
-		if err != nil || uri.Scheme != "file" {
-			continue
-		}
-		path := uri.Path
-		if uri.Host != "" && !strings.EqualFold(uri.Host, "localhost") {
-			if runtime.GOOS != "windows" {
-				continue
-			}
-			path = "//" + uri.Host + path
-		} else if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
-			path = path[1:]
-		}
-		if sameWorkspace(filepath.FromSlash(path), workspaceDir) {
+		if sameWorkspace(fileURIPath(value), workspaceDir) {
 			return true
 		}
 	}
