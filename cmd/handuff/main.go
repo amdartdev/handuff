@@ -20,7 +20,7 @@ func main() {
 	outFlag := flag.String("out", "", "Write handoff brief to file instead of clipboard")
 	portFlag := flag.Int("port", 4321, "Port for daemon mode ('handuff serve')")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: handuff [flags] [workspace|status|serve]")
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage: handuff [flags] [workspace|status|serve|tray]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -64,6 +64,16 @@ func main() {
 
 		case "status":
 			runStatus(svc, cwd, *jsonFlag)
+			return
+		case "tray":
+			if len(args) != 1 {
+				fmt.Fprintln(os.Stderr, "Usage: handuff [--target agent] tray")
+				os.Exit(1)
+			}
+			if err := runTray(svc, cwd, *targetFlag); err != nil {
+				fmt.Fprintf(os.Stderr, "Tray error: %v\n", err)
+				os.Exit(1)
+			}
 			return
 		}
 	}

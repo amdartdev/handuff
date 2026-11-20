@@ -40,6 +40,8 @@ $ handuff --print | aider
 $ handuff --out .handuff.md
 ```
 
+On Windows, run `handuff --target cursor tray` from the workspace you want to watch. The notification-area menu shows the latest matching agent and has a **Copy handoff** action. Open the hidden-icons area if the icon is tucked away. Choose **Exit** from the menu to stop the companion.
+
 Run Handuff from the workspace directory recorded by the source agent. You can generate a handoff while its session is still active and has usage left. If multiple agents have matching sessions, Handuff uses the most recently active one. The completion summary shows Antigravity's approximate cost at a fixed blended rate of $3 USD per million tokens. For Codex and Claude Code, the summary shows token counts when available and omits the dollar amount.
 
 Run `handuff workspace` to see the absolute path Handuff will use. The handoff summary also shows this path. With `--print`, the workspace line goes to stderr so stdout contains only the Markdown brief.
@@ -77,5 +79,6 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
 - [ ] **Phase 3 (Expansion)**:
   - [x] Claude Code session transcript parser.
   - [x] Cursor session parser.
-  - System tray / menu-bar companion for macOS & Windows.
+  - [x] Windows system tray companion.
+  - [ ] macOS menu-bar companion.
   - Predictive rate-limit alerts.
