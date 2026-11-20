@@ -27,8 +27,16 @@ type SessionState struct {
 	GitDiff     string   `json:"git_diff,omitempty"`
 
 	// Metrics
-	TokensBurned  int     `json:"tokens_burned,omitempty"`
-	EstimatedCost float64 `json:"estimated_cost,omitempty"`
+	TokensBurned  int          `json:"tokens_burned,omitempty"`
+	EstimatedCost float64      `json:"estimated_cost,omitempty"`
+	UsageLimits   []UsageLimit `json:"usage_limits,omitempty"`
+}
+
+type UsageLimit struct {
+	Bucket, Window       string
+	UsedPercent          float64
+	WindowMinutes        int64
+	ObservedAt, ResetsAt time.Time
 }
 
 // Harvester defines the contract for reading session traces of a specific agent harness.

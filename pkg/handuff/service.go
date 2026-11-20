@@ -60,6 +60,10 @@ func (s *DefaultService) GetStatus(ctx context.Context, workspaceDir string) (*S
 		ActiveFiles: state.ActiveFiles,
 		DirtyCount:  len(state.ActiveFiles),
 		LastErrors:  state.LastErrors,
+		UsageLimits: make([]UsageLimit, 0, len(state.UsageLimits)),
+	}
+	for _, limit := range state.UsageLimits {
+		status.UsageLimits = append(status.UsageLimits, UsageLimit(limit))
 	}
 	if state.LastUserRequest != "" {
 		status.NextAction = "Continue working on: " + state.LastUserRequest

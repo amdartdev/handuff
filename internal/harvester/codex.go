@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,12 +16,18 @@ type CodexHarvester struct{}
 func (CodexHarvester) Name() string { return "codex" }
 
 type codexEntry struct {
-	Type    string
-	Payload struct {
-		Type    string
-		CWD     string
-		Role    string
-		Message string
+	Type      string
+	Timestamp string
+	Payload   struct {
+		Type       string
+		CWD        string
+		Role       string
+		Message    string
+		RateLimits struct {
+			ID        string `json:"limit_id"`
+			Primary   *codexLimitWindow
+			Secondary *codexLimitWindow
+		} `json:"rate_limits"`
 		Content []struct {
 			Type string
 			Text string
@@ -31,6 +38,12 @@ type codexEntry struct {
 			} `json:"total_token_usage"`
 		}
 	}
+}
+
+type codexLimitWindow struct {
+	UsedPercent   *float64 `json:"used_percent"`
+	WindowMinutes int64    `json:"window_minutes"`
+	ResetsAt      int64    `json:"resets_at"`
 }
 
 func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
@@ -78,6 +91,7 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 	state := &SessionState{SourceHarness: "codex", WorkspaceDir: workspaceDir, LastUpdated: latest}
 	var lastEventPrompt, lastResponsePrompt string
 	var firstResponsePrompt string
+	limitsByBucket := make(map[string][]UsageLimit)
 	err = readJSONLines(selected, func(line []byte) bool {
 		var record codexEntry
 		if json.Unmarshal(line, &record) != nil {
@@ -109,6 +123,35 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 			if payload.Info.TotalUsage.Tokens > 0 {
 				state.TokensBurned = payload.Info.TotalUsage.Tokens
 			}
+			snapshot := payload.RateLimits
+			observedAt, _ := time.Parse(time.RFC3339Nano, record.Timestamp)
+			bucket := snapshot.ID
+			if bucket == "" {
+				bucket = "codex"
+			}
+			var windows []UsageLimit
+			for _, window := range []struct {
+				name string
+				data *codexLimitWindow
+			}{{"primary", snapshot.Primary}, {"secondary", snapshot.Secondary}} {
+				if window.data == nil || window.data.UsedPercent == nil || *window.data.UsedPercent < 0 {
+					continue
+				}
+				limit := UsageLimit{
+					Bucket: bucket, Window: window.name, UsedPercent: *window.data.UsedPercent,
+					WindowMinutes: window.data.WindowMinutes, ObservedAt: observedAt,
+				}
+				if window.data.ResetsAt > 0 {
+					limit.ResetsAt = time.Unix(window.data.ResetsAt, 0).UTC()
+				}
+				windows = append(windows, limit)
+			}
+			if len(windows) > 0 && !observedAt.IsZero() {
+				previous := limitsByBucket[bucket]
+				if len(previous) == 0 || !observedAt.Before(previous[0].ObservedAt) {
+					limitsByBucket[bucket] = windows
+				}
+			}
 		case record.Type == "event_msg" && payload.Type == "error":
 			if payload.Message != "" {
 				state.LastErrors = appendRecentError(state.LastErrors, payload.Message)
@@ -123,5 +166,14 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 		state.Goal, lastEventPrompt = firstResponsePrompt, lastResponsePrompt
 	}
 	state.LastUserRequest = lastEventPrompt
+	for _, windows := range limitsByBucket {
+		state.UsageLimits = append(state.UsageLimits, windows...)
+	}
+	slices.SortFunc(state.UsageLimits, func(a, b UsageLimit) int {
+		if order := strings.Compare(a.Bucket, b.Bucket); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Window, b.Window)
+	})
 	return state, nil
 }

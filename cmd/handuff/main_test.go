@@ -149,13 +149,35 @@ func TestHandoffCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		writeFixture(t, path, string(metadata)+"\n"+string(message)+"\n")
+		writeFixture(t, path, string(metadata)+"\n"+string(message)+"\n"+
+			`{"timestamp":"2026-02-04T00:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":90}}}}`+"\n"+
+			`{"timestamp":"2026-02-04T00:01:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":0,"window_minutes":300,"resets_at":1770199200},"secondary":{"used_percent":42.5,"window_minutes":10080}}}}`+"\n"+
+			`{"timestamp":"2026-02-04T00:02:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":null}}`+"\n")
 		stamp := time.Date(2026, 2, 4, fixture.hour, 0, 0, 0, time.UTC)
 		if err := os.Chtimes(path, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
 	}
 	verify("Correct Codex goal", "Wrong Codex goal")
+	out, summary, err := run(workspace, "status --json")
+	if err != nil {
+		t.Fatalf("Codex status: %v\n%s", err, summary)
+	}
+	var quota struct {
+		UsageLimits []struct {
+			UsedPercent *float64  `json:"used_percent"`
+			ObservedAt  time.Time `json:"observed_at"`
+			ResetsAt    time.Time `json:"resets_at"`
+		} `json:"usage_limits"`
+	}
+	if err := json.Unmarshal([]byte(out), &quota); err != nil || len(quota.UsageLimits) != 2 {
+		t.Fatalf("expected two quota windows: %v\n%s", err, out)
+	}
+	primary, secondary := quota.UsageLimits[0], quota.UsageLimits[1]
+	if primary.UsedPercent == nil || *primary.UsedPercent != 0 || primary.ObservedAt.Format(time.RFC3339) != "2026-02-04T00:01:00Z" || primary.ResetsAt.Unix() != 1770199200 ||
+		secondary.UsedPercent == nil || *secondary.UsedPercent != 42.5 {
+		t.Fatalf("unexpected quota values:\n%s", out)
+	}
 
 	for _, fixture := range []struct{ name, cwd, goal string }{
 		{"target", workspace, "Correct Claude goal"},
@@ -184,7 +206,7 @@ func TestHandoffCLI(t *testing.T) {
 	if out, summary, err := run(workspace, "--print"); err != nil || !strings.Contains(out, "Finish Claude follow-up") || !strings.Contains(out, "fixture tool failed") {
 		t.Fatalf("Claude handoff: %v\n%s\n%s", err, summary, out)
 	}
-	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: claude") || !strings.Contains(out, "Tokens Burned: 18") || strings.Contains(out, "Estimated Cost") {
+	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: claude") || !strings.Contains(out, "Tokens Burned: 18") || !strings.Contains(out, "Usage limits: unavailable") || strings.Contains(out, "Estimated Cost") {
 		t.Fatalf("Claude status: %v\n%s\n%s", err, summary, out)
 	}
 

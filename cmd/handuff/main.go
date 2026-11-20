@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	httpadapter "handuff/internal/adapter/http"
 	"handuff/internal/clipboard"
@@ -171,8 +172,36 @@ func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
 			fmt.Printf("• Estimated Cost: $%.4f\n", status.ActiveSession.CostEstUSD)
 		}
 	}
+	for _, line := range usageLimitLines(status.UsageLimits, time.Now()) {
+		fmt.Println("• " + line)
+	}
 	fmt.Printf("• Dirty Files: %d\n", status.DirtyCount)
 	for _, f := range status.ActiveFiles {
 		fmt.Printf("   - %s\n", f)
 	}
+}
+
+func usageLimitLines(limits []handuff.UsageLimit, now time.Time) []string {
+	if len(limits) == 0 {
+		return []string{"Usage limits: unavailable"}
+	}
+	var lines []string
+	for _, limit := range limits {
+		window := limit.Window
+		if limit.WindowMinutes > 0 {
+			window = fmt.Sprintf("%d min %s", limit.WindowMinutes, window)
+		}
+		const format = "Jan 2 15:04 MST"
+		line := fmt.Sprintf("%s %s: %.1f%% used (as of %s)", limit.Bucket, window,
+			limit.UsedPercent, limit.ObservedAt.Local().Format(format))
+		if !limit.ResetsAt.IsZero() {
+			if now.Before(limit.ResetsAt) {
+				line += " · resets " + limit.ResetsAt.Local().Format(format)
+			} else {
+				line += " · reset passed, awaiting fresh sample"
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }

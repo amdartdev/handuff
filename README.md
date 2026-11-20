@@ -40,7 +40,11 @@ $ handuff --print | aider
 $ handuff --out .handuff.md
 ```
 
-On Windows, run `handuff --target cursor tray` from the workspace you want to watch. The notification-area menu shows the latest matching agent and has a **Copy handoff** action. Open the hidden-icons area if the icon is tucked away. Choose **Exit** from the menu to stop the companion.
+On Windows, run `handuff --target cursor tray` from the workspace you want to watch. The notification-area companion runs an active background watcher that monitors the workspace in real time. The moment a new AI takes over operation, Handuff updates its tray tooltip (`Handuff · <agent>: <used_percent>% · <workspace>`), posts a native Windows balloon notification alerting you to the active AI, and displays accurate usage limit windows and token burn in the menu. Choose **Exit** from the menu to stop the companion.
+
+`handuff status`, `handuff status --json`, and the Windows tray menu show the latest quota windows recorded by the active agent. Frontends can read the same `usage_limits` array through the Go service or the daemon's `GET /api/status?dir=<workspacePath>`. Each window includes the used percentage, observation time, and reset time when provided. The tray automatically stays updated in the background without requiring manual clicks.
+
+Quota observations currently come from the matching Codex session's local rollout. The array is empty when the selected session has no quota sample, including Claude Code, Cursor, and Antigravity sessions. The observations update as Codex records new samples.
 
 Run Handuff from the workspace directory recorded by the source agent. You can generate a handoff while its session is still active and has usage left. If multiple agents have matching sessions, Handuff uses the most recently active one. The completion summary shows Antigravity's approximate cost at a fixed blended rate of $3 USD per million tokens. For Codex and Claude Code, the summary shows token counts when available and omits the dollar amount.
 

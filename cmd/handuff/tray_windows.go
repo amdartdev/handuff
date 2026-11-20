@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -111,7 +112,8 @@ type trayApp struct {
 	window, icon, taskbarCreated uintptr
 	exit, modernEvents           bool
 	refreshing, copying          atomic.Bool
-	agent                        atomic.Pointer[string]
+	status                       atomic.Pointer[handuff.SessionStatus]
+	cancelWatcher                context.CancelFunc
 }
 
 func runTray(service handuff.Service, workspace, target string) error {
@@ -147,8 +149,15 @@ func runTray(service handuff.Service, workspace, target string) error {
 		return fmt.Errorf("add notification-area icon")
 	}
 	defer app.notify(nimDelete, app.iconData())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.cancelWatcher = cancel
+
 	fmt.Fprintf(os.Stdout, "Handuff tray is active for %s. Choose Exit from the tray menu to stop it.\n", workspace)
 	app.refreshAgent()
+	app.startWatcher(ctx)
+
 	for !app.exit {
 		var message trayMessage
 		result, _, err := getMessage.Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0)
@@ -185,6 +194,89 @@ func (app *trayApp) addIcon() bool {
 	return true
 }
 
+func (app *trayApp) updateTooltip(status *handuff.SessionStatus) {
+	data := app.iconData()
+	data.Flags = nifTip | nifShowTip
+	tip := "Handuff · " + filepath.Base(app.workspace)
+	if status != nil && status.ActiveSession != nil && status.ActiveSession.Harness != "" {
+		harness := status.ActiveSession.Harness
+		if len(status.UsageLimits) > 0 {
+			tip = fmt.Sprintf("Handuff · %s: %.1f%% used · %s", harness, status.UsageLimits[0].UsedPercent, filepath.Base(app.workspace))
+		} else if status.ActiveSession.TokenBurn > 0 {
+			tip = fmt.Sprintf("Handuff · %s (%d tokens) · %s", harness, status.ActiveSession.TokenBurn, filepath.Base(app.workspace))
+		} else {
+			tip = fmt.Sprintf("Handuff · %s · %s", harness, filepath.Base(app.workspace))
+		}
+	}
+	if len(tip) > 127 {
+		tip = tip[:127]
+	}
+	copy(data.Tip[:len(data.Tip)-1], windows.StringToUTF16(tip))
+	app.notify(nimModify, data)
+}
+
+func (app *trayApp) notifyTakeover(harness string, status *handuff.SessionStatus) {
+	data := app.iconData()
+	data.Flags, data.InfoFlags = nifInfo, niifInfo
+	displayHarness := strings.ToUpper(harness[:1]) + harness[1:]
+	title := fmt.Sprintf("Handuff: %s Active", displayHarness)
+	detail := fmt.Sprintf("%s is now the active agent in %s.", displayHarness, filepath.Base(app.workspace))
+	if len(status.UsageLimits) > 0 {
+		detail = fmt.Sprintf("%s active: %.1f%% quota used (%s).", displayHarness, status.UsageLimits[0].UsedPercent, status.UsageLimits[0].Window)
+	} else if status.ActiveSession != nil && status.ActiveSession.TokenBurn > 0 {
+		detail = fmt.Sprintf("%s active: %d tokens burned (~$%.3f).", displayHarness, status.ActiveSession.TokenBurn, status.ActiveSession.CostEstUSD)
+	}
+	if len(title) > 63 {
+		title = title[:63]
+	}
+	if len(detail) > 255 {
+		detail = detail[:255]
+	}
+	copy(data.InfoTitle[:len(data.InfoTitle)-1], windows.StringToUTF16(title))
+	copy(data.Info[:len(data.Info)-1], windows.StringToUTF16(detail))
+	app.notify(nimModify, data)
+}
+
+func (app *trayApp) startWatcher(ctx context.Context) {
+	ticker := time.NewTicker(1500 * time.Millisecond)
+	go func() {
+		defer ticker.Stop()
+		var lastHarness string
+		var initialized bool
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if app.exit {
+					return
+				}
+				status, err := app.service.GetStatus(ctx, app.workspace)
+				if err != nil {
+					continue
+				}
+				app.status.Store(status)
+				app.updateTooltip(status)
+
+				currentHarness := ""
+				if status.ActiveSession != nil {
+					currentHarness = status.ActiveSession.Harness
+				}
+
+				if initialized && currentHarness != "" && currentHarness != lastHarness {
+					app.notifyTakeover(currentHarness, status)
+				}
+
+				if currentHarness != "" {
+					lastHarness = currentHarness
+					initialized = true
+				}
+			}
+		}
+	}()
+}
+
 func (app *trayApp) windowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 	switch message {
 	case trayCallback:
@@ -210,6 +302,9 @@ func (app *trayApp) windowProc(hwnd uintptr, message uint32, wParam, lParam uint
 }
 
 func (app *trayApp) stop() {
+	if app.cancelWatcher != nil {
+		app.cancelWatcher()
+	}
 	app.exit = true
 	postQuitMessage.Call(0)
 }
@@ -222,11 +317,23 @@ func (app *trayApp) showMenu(hwnd, coordinates uintptr) {
 	}
 	defer destroyMenu.Call(handle)
 	active := "Checking session…"
-	if agent := app.agent.Load(); agent != nil {
-		active = *agent
+	status := app.status.Load()
+	if status != nil {
+		active = "No matching session"
+		if status.ActiveSession != nil {
+			active = status.ActiveSession.Harness
+		}
 	}
 	addTrayItem(handle, mfGrayed, 0, "Workspace: "+filepath.Base(app.workspace))
 	addTrayItem(handle, mfGrayed, 0, "Active agent: "+active)
+	if status != nil {
+		if status.ActiveSession != nil && status.ActiveSession.TokenBurn > 0 {
+			addTrayItem(handle, mfGrayed, 0, fmt.Sprintf("Tokens: %d (~$%.4f)", status.ActiveSession.TokenBurn, status.ActiveSession.CostEstUSD))
+		}
+		for _, line := range usageLimitLines(status.UsageLimits, time.Now()) {
+			addTrayItem(handle, mfGrayed, 0, line)
+		}
+	}
 	addTrayItem(handle, mfSeparator, 0, "")
 	if app.copying.Load() {
 		addTrayItem(handle, mfGrayed, copyCommand, "Preparing handoff…")
@@ -261,11 +368,11 @@ func (app *trayApp) refreshAgent() {
 	go func() {
 		defer app.refreshing.Store(false)
 		status, err := app.service.GetStatus(context.Background(), app.workspace)
-		label := "No matching session"
-		if err == nil && status.ActiveSession != nil {
-			label = status.ActiveSession.Harness
+		if err != nil {
+			status = &handuff.SessionStatus{}
 		}
-		app.agent.Store(&label)
+		app.status.Store(status)
+		app.updateTooltip(status)
 	}()
 }
 
@@ -289,8 +396,7 @@ func (app *trayApp) copyHandoff() {
 			title, detail = "Could not copy handoff", err.Error()
 			fmt.Fprintln(os.Stderr, "Tray handoff error:", err)
 		} else {
-			label := result.SourceHarness
-			app.agent.Store(&label)
+			app.refreshAgent()
 		}
 		copy(data.InfoTitle[:len(data.InfoTitle)-1], windows.StringToUTF16(title))
 		copy(data.Info[:len(data.Info)-1], windows.StringToUTF16(detail))

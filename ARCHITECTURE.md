@@ -14,14 +14,14 @@ Handuff is architected around **Hexagonal / Ports & Adapters Architecture**. The
 ## 1. Architectural Layers
 
 ```
-                ┌─────────────────────────────────────────────────────────────┐
-                │                         UI LAYERS                           │
-                ├──────────────┬──────────────┬───────────────┬───────────────┤
-                │     CLI      │   Web / SSE  │ Desktop/Tray  │  IDE / MCP    │
-                │(cmd/handuff) │(handuff serve│(Wails / Tauri)│(JSON-RPC / SSE│
-                └───────┬──────┴──────┬───────┴───────┬───────┴───────┬───────┘
-                        │             │               │               │
-                        ▼             ▼               ▼               ▼
+                ┌───────────────────────────────────────────────────────────────┐
+                │                         UI LAYERS                             │
+                ├──────────────┬──────────────┬─────────────────┬───────────────┤
+                │     CLI      │   Web / SSE  │ Desktop/Tray    │  IDE / MCP    │
+                │(cmd/handuff) │(handuff serve│(Flutter / Tauri)│(JSON-RPC / SSE│
+                └───────┬──────┴──────┬───────┴───────┬─────────┴───────┬───────┘
+                        │             │               │                 │
+                        ▼             ▼               ▼                 ▼
            ┌──────────────────────────────────────────────────────────────────────┐
            │                  INGRESS ADAPTERS & SERIALIZERS                      │
            │        • Terminal Formatter  • HTTP/SSE Server  • JSON DTOs          │

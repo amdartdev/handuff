@@ -4,12 +4,12 @@ import "time"
 
 // SessionSummary provides metadata about a detected session.
 type SessionSummary struct {
-	SessionID   string    `json:"session_id"`
-	Harness     string    `json:"harness"` // "antigravity", "codex", "claude", "cursor"
-	Workspace   string    `json:"workspace"`
-	LastActive  time.Time `json:"last_active"`
-	TokenBurn   int       `json:"token_burn"`
-	CostEstUSD  float64   `json:"cost_est_usd"`
+	SessionID  string    `json:"session_id"`
+	Harness    string    `json:"harness"` // "antigravity", "codex", "claude", "cursor"
+	Workspace  string    `json:"workspace"`
+	LastActive time.Time `json:"last_active"`
+	TokenBurn  int       `json:"token_burn"`
+	CostEstUSD float64   `json:"cost_est_usd"`
 }
 
 // SessionStatus is the full runtime state returned to any UI.
@@ -21,6 +21,18 @@ type SessionStatus struct {
 	DirtyCount    int             `json:"dirty_count"`
 	LastErrors    []string        `json:"last_errors,omitempty"`
 	NextAction    string          `json:"next_action,omitempty"`
+	UsageLimits   []UsageLimit    `json:"usage_limits"`
+}
+
+// UsageLimit is an observed provider quota window. An empty usage_limits array
+// indicates that Handuff has no quota sample for the selected session.
+type UsageLimit struct {
+	Bucket        string    `json:"bucket"`
+	Window        string    `json:"window"`
+	UsedPercent   float64   `json:"used_percent"`
+	WindowMinutes int64     `json:"window_minutes,omitempty"`
+	ObservedAt    time.Time `json:"observed_at"`
+	ResetsAt      time.Time `json:"resets_at,omitzero"`
 }
 
 // HandoffRequest specifies parameters for brief generation.
@@ -44,15 +56,15 @@ type HandoffResponse struct {
 type EventType string
 
 const (
-	EventSessionUpdated    EventType = "SESSION_UPDATED"
-	EventTokenBurnSpike    EventType = "TOKEN_BURN_SPIKE"
+	EventSessionUpdated       EventType = "SESSION_UPDATED"
+	EventTokenBurnSpike       EventType = "TOKEN_BURN_SPIKE"
 	EventRateLimitApproaching EventType = "RATE_LIMIT_APPROACHING"
-	EventFileModified      EventType = "FILE_MODIFIED"
+	EventFileModified         EventType = "FILE_MODIFIED"
 )
 
 // Event is pushed over SSE / WebSocket / Channel to keep any UI reactive.
 type Event struct {
-	Type      EventType   `json:"type"`
-	Timestamp time.Time   `json:"timestamp"`
-	Payload   any         `json:"payload"`
+	Type      EventType `json:"type"`
+	Timestamp time.Time `json:"timestamp"`
+	Payload   any       `json:"payload"`
 }
