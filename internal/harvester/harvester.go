@@ -17,10 +17,10 @@ type SessionState struct {
 	LastUpdated   time.Time `json:"last_updated"`
 
 	// Task Understanding
-	Goal       string   `json:"goal"`
-	Decisions  []string `json:"decisions"`
-	LastErrors []string `json:"last_errors"`
-	NextAction string   `json:"next_action"`
+	Goal            string   `json:"goal"`
+	Decisions       []string `json:"decisions"`
+	LastErrors      []string `json:"last_errors"`
+	LastUserRequest string   `json:"last_user_request"`
 
 	// Working Set
 	ActiveFiles []string `json:"active_files"`

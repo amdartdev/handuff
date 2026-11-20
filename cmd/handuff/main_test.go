@@ -127,6 +127,9 @@ func TestHandoffCLI(t *testing.T) {
 		if strings.Contains(out, excludedGoal) || len(out) > 6500 || !utf8.ValidString(out) {
 			t.Errorf("unexpected handoff:\n%s", out)
 		}
+		if strings.Contains(out, "Continue working on:") || !strings.Contains(out, "The prior session may already have completed its work.") {
+			t.Errorf("expected an on-demand handoff without an instruction to resume:\n%s", out)
+		}
 	}
 	verify("Correct Antigravity goal", "Wrong Antigravity goal")
 

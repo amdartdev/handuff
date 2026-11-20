@@ -9,7 +9,7 @@ import (
 	"handuff/internal/harvester"
 )
 
-// GenerateHandoffBrief produces the markdown payload ready for injection into a secondary agent.
+// GenerateHandoffBrief produces the Markdown brief for the receiving agent.
 func GenerateHandoffBrief(state *harvester.SessionState, targetAgent string) string {
 	projectName := filepath.Base(state.WorkspaceDir)
 	if projectName == "." || projectName == "/" || projectName == "\\" {
@@ -24,11 +24,11 @@ func GenerateHandoffBrief(state *harvester.SessionState, targetAgent string) str
 	sb.WriteString(fmt.Sprintf("- Timestamp: %s\n", state.LastUpdated.Format(time.RFC822)))
 	sb.WriteString("\n")
 
-	sb.WriteString("## 🎯 Active Goal\n")
 	if state.Goal != "" {
-		sb.WriteString(bounded(state.Goal, 700) + "\n\n")
-	} else {
-		sb.WriteString("Resume and complete the active task in this workspace.\n\n")
+		writePreviousRequest(&sb, "Original User Request", state.Goal, 700)
+	}
+	if state.LastUserRequest != "" && state.LastUserRequest != state.Goal {
+		writePreviousRequest(&sb, "Latest User Request in the Prior Session", state.LastUserRequest, 500)
 	}
 
 	if len(state.Decisions) > 0 {
@@ -67,14 +67,18 @@ func GenerateHandoffBrief(state *harvester.SessionState, targetAgent string) str
 		sb.WriteString("\n```\n\n")
 	}
 
-	sb.WriteString("## ⏩ Next Immediate Action\n")
-	if state.NextAction != "" {
-		sb.WriteString(bounded(state.NextAction, 500) + "\n")
-	} else {
-		sb.WriteString("Review the working set files and diff above, then continue implementation.\n")
-	}
+	sb.WriteString("## Next Step\n")
+	sb.WriteString("The prior session may already have completed its work. Use this brief as context for the user's current request. If they haven't given one, ask what they'd like to do next.\n")
 
 	return sb.String()
+}
+
+func writePreviousRequest(sb *strings.Builder, heading, request string, maxBytes int) {
+	fmt.Fprintf(sb, "## %s\n", heading)
+	for _, line := range strings.Split(bounded(request, maxBytes), "\n") {
+		fmt.Fprintf(sb, "> %s\n", line)
+	}
+	sb.WriteString("\n")
 }
 
 func bounded(value string, maxBytes int) string {

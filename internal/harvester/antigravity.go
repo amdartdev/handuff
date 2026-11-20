@@ -125,7 +125,7 @@ func readAntigravity(path, workspaceDir string) (*SessionState, error) {
 		}
 		state.LastUpdated = info.ModTime()
 	}
-	state.NextAction = nextAction(lastUserPrompt)
+	state.LastUserRequest = lastUserPrompt
 	state.EstimatedCost = float64(state.TokensBurned) * 0.003 / 1000
 	return state, nil
 }

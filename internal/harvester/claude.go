@@ -136,7 +136,7 @@ func readClaudeSession(path string, state *SessionState) error {
 			if state.Goal == "" {
 				state.Goal = prompt
 			}
-			state.NextAction = nextAction(prompt)
+			state.LastUserRequest = prompt
 		}
 		return true
 	})

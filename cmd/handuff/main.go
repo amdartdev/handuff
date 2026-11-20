@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	targetFlag := flag.String("target", "codex", "Target backup agent (e.g. codex, antigravity, claude, cursor)")
+	targetFlag := flag.String("target", "codex", "Agent receiving the handoff (e.g. codex, antigravity, claude, cursor)")
 	printFlag := flag.Bool("print", false, "Print handoff brief to stdout instead of copying to clipboard")
 	jsonFlag := flag.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
 	outFlag := flag.String("out", "", "Write handoff brief to file instead of clipboard")
@@ -126,7 +126,7 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jso
 	} else {
 		fmt.Printf("• Total session tokens: %d\n", res.Session.TokenBurn)
 	}
-	fmt.Println("📋 Brief copied to clipboard! Paste directly into your backup agent.")
+	fmt.Println("📋 Handoff brief copied. Paste it into your next agent's chat.")
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 }
 

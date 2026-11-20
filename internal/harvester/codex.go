@@ -122,6 +122,6 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 	if state.Goal == "" {
 		state.Goal, lastEventPrompt = firstResponsePrompt, lastResponsePrompt
 	}
-	state.NextAction = nextAction(lastEventPrompt)
+	state.LastUserRequest = lastEventPrompt
 	return state, nil
 }

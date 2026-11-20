@@ -72,10 +72,3 @@ func appendRecentError(errs []string, message string) []string {
 	}
 	return append(errs, message)
 }
-
-func nextAction(prompt string) string {
-	if prompt == "" {
-		return ""
-	}
-	return "Continue working on: " + prompt
-}

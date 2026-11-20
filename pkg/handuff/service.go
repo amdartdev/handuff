@@ -60,7 +60,9 @@ func (s *DefaultService) GetStatus(ctx context.Context, workspaceDir string) (*S
 		ActiveFiles: state.ActiveFiles,
 		DirtyCount:  len(state.ActiveFiles),
 		LastErrors:  state.LastErrors,
-		NextAction:  state.NextAction,
+	}
+	if state.LastUserRequest != "" {
+		status.NextAction = "Continue working on: " + state.LastUserRequest
 	}
 
 	return status, nil
