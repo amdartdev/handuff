@@ -32,9 +32,11 @@ func TestHandoffCLI(t *testing.T) {
 	mkdir(t, workspace)
 	home := filepath.Join(root, "home")
 	codexHome := filepath.Join(root, "codex")
+	claudeHome := filepath.Join(root, "claude")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "unused-gitconfig"))
 
@@ -149,6 +151,37 @@ func TestHandoffCLI(t *testing.T) {
 		}
 	}
 	verify("Correct Codex goal", "Wrong Codex goal")
+
+	for _, fixture := range []struct{ name, cwd, goal string }{
+		{"target", workspace, "Correct Claude goal"},
+		{"other", root, "Wrong Claude goal"},
+	} {
+		path := filepath.Join(claudeHome, "projects", "encoded-project", fixture.name+".jsonl")
+		cwd, err := json.Marshal(fixture.cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, path, `{"type":"user","cwd":`+string(cwd)+`,"message":{"content":"`+fixture.goal+`"}}
+{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":3,"output_tokens":2}}}
+{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":3,"output_tokens":5,"cache_read_input_tokens":10}}}
+{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":[{"type":"text","text":"fixture tool failed"}]}]}}
+{"type":"user","message":{"content":[{"type":"text","text":"Finish Claude follow-up"}]}}
+`)
+		stamp := time.Date(2026, 2, 5, 1, 0, 0, 0, time.UTC)
+		if fixture.name == "other" {
+			stamp = stamp.Add(time.Hour)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify("Correct Claude goal", "Wrong Claude goal")
+	if out, summary, err := run(workspace, "--print"); err != nil || !strings.Contains(out, "Finish Claude follow-up") || !strings.Contains(out, "fixture tool failed") {
+		t.Fatalf("Claude handoff: %v\n%s\n%s", err, summary, out)
+	}
+	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: claude") || !strings.Contains(out, "Tokens Burned: 18") || strings.Contains(out, "Estimated Cost") {
+		t.Fatalf("Claude status: %v\n%s\n%s", err, summary, out)
+	}
 
 	unmatched := filepath.Join(root, "unmatched")
 	mkdir(t, unmatched)

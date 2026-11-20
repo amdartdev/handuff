@@ -2,7 +2,7 @@
 
 > **"Don't let rate limits cuff your workflow. Handuff your agent."**
 
-**Handuff** is a local Go CLI that turns Antigravity or Codex session context and Git changes into a compact handoff brief when you need to switch coding agents.
+**Handuff** is a local Go CLI that turns Antigravity, Codex, or Claude Code session context and Git changes into a compact handoff brief when you need to switch coding agents.
 
 ---
 
@@ -47,7 +47,7 @@ $ handuff --print | aider
 $ handuff --out .handuff.md
 ```
 
-Run Handuff from the workspace directory recorded by the source agent. If both agents have matching sessions, Handuff uses the most recently active one. The completion summary shows Antigravity's approximate cost at a fixed blended rate of $3 USD per million tokens. For Codex, the summary shows the token count when the rollout records it and omits the dollar amount because the rollout does not establish what was charged.
+Run Handuff from the workspace directory recorded by the source agent. If multiple agents have matching sessions, Handuff uses the most recently active one. The completion summary shows Antigravity's approximate cost at a fixed blended rate of $3 USD per million tokens. For Codex and Claude Code, the summary shows token counts when available and omits the dollar amount.
 
 Run `handuff workspace` to see the absolute path Handuff will use. The handoff summary also shows this path. With `--print`, the workspace line goes to stderr so stdout contains only the Markdown brief.
 
@@ -61,6 +61,7 @@ To hand off to Antigravity, run `handuff --target antigravity` and paste the cli
 - **Trace Harvesters**:
   - **Antigravity**: Matches the workspace through `conversation_summaries.db` and parses local session traces at `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`.
   - **Codex**: Parses local rollout files in `~/.codex/sessions/` or `$CODEX_HOME/sessions/` and matches the recorded working directory.
+  - **Claude Code**: Parses local session transcripts in `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/` and matches the recorded working directory.
   - **Claude Code and Cursor**: Planned session sources.
   - **Git Engine**: Collects changed files plus bounded staged and unstaged patch previews.
 - **Distiller**: Extracts user goals, constraints, modified working files, last error outputs, and next actionable steps into an LLM-optimized prompt.
@@ -80,6 +81,7 @@ To hand off to Antigravity, run `handuff --target antigravity` and paste the cli
   - [x] Token and spend counter (`handuff status`).
   - [x] STDOUT piping (`handuff --print | codex`).
 - [ ] **Phase 3 (Expansion)**:
-  - Claude Code & Cursor state SQLite parsers.
+  - [x] Claude Code session transcript parser.
+  - [ ] Cursor session parser.
   - System tray / menu-bar companion for macOS & Windows.
   - Predictive rate-limit alerts.
