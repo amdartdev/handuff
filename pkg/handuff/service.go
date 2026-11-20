@@ -2,6 +2,7 @@ package handuff
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ func NewService() *DefaultService {
 	return &DefaultService{
 		harvesters: []harvester.Harvester{
 			harvester.NewAntigravityHarvester(),
+			harvester.CodexHarvester{},
 		},
 		subs: make(map[string][]chan Event),
 	}
@@ -112,14 +114,25 @@ func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-
 }
 
 func (s *DefaultService) harvestActive(workspaceDir string) (*harvester.SessionState, string, error) {
+	var latest *harvester.SessionState
+	var failures []error
 	for _, h := range s.harvesters {
-		detected, _, err := h.Detect(workspaceDir)
-		if err == nil && detected {
-			state, err := h.Harvest(workspaceDir)
-			if err == nil {
-				return state, h.Name(), nil
-			}
+		state, err := h.Harvest(workspaceDir)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", h.Name(), err))
+			continue
+		}
+		if latest == nil || state.LastUpdated.After(latest.LastUpdated) {
+			latest = state
 		}
 	}
-	return nil, "", fmt.Errorf("no active agent session discovered in %s", workspaceDir)
+	if latest == nil {
+		return nil, "", fmt.Errorf("no matching agent session for workspace %q: %w", workspaceDir, errors.Join(failures...))
+	}
+	gitState, err := harvester.InspectGit(workspaceDir)
+	if err == nil {
+		latest.ActiveFiles = gitState.DirtyFiles
+		latest.GitDiff = gitState.Diff
+	}
+	return latest, latest.SourceHarness, nil
 }

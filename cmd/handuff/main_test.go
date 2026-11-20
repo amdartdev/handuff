@@ -1,0 +1,176 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func TestHandoffCLI(t *testing.T) {
+	if args := os.Getenv("HANDUFF_TEST_CLI"); args != "" {
+		os.Args = append([]string{"handuff"}, strings.Fields(args)...)
+		main()
+		os.Exit(0)
+	}
+	root := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err == nil {
+				_ = os.Chmod(path, 0777)
+			}
+			return nil
+		})
+	})
+	workspace := filepath.Join(root, "target workspace")
+	mkdir(t, workspace)
+	home := filepath.Join(root, "home")
+	codexHome := filepath.Join(root, "codex")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "unused-gitconfig"))
+
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = workspace
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	writeFixture(t, filepath.Join(workspace, "work.txt"), "original\n")
+	git("add", "work.txt")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "initial")
+	writeFixture(t, filepath.Join(workspace, "work.txt"), "staged value\n")
+	git("add", "work.txt")
+	writeFixture(t, filepath.Join(workspace, "work.txt"), "unstaged value\n"+strings.Repeat("界", 4000)+"\n")
+	writeFixture(t, filepath.Join(workspace, "untracked.txt"), "")
+
+	ag := filepath.Join(home, ".gemini", "antigravity")
+	mkdir(t, ag)
+	db, err := sql.Open("sqlite", filepath.Join(ag, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, last_modified_time TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct{ id, dir, goal, date string }{
+		{"other", workspace + "-other", "Wrong Antigravity goal", "2026-02-03"},
+		{"older", workspace, "Older Antigravity goal", "2026-02-01"},
+		{"target", workspace, "Correct Antigravity goal", "2026-02-02"},
+	} {
+		path := filepath.ToSlash(fixture.dir)
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		uri := url.URL{Scheme: "file", Path: path}
+		workspaces, err := json.Marshal([]string{uri.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("INSERT INTO conversation_summaries VALUES (?, ?, ?)", fixture.id, string(workspaces), fixture.date); err != nil {
+			t.Fatal(err)
+		}
+		row, err := json.Marshal(map[string]string{"type": "USER_INPUT", "content": fixture.goal, "created_at": fixture.date + "T00:00:00Z"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, filepath.Join(ag, "brain", fixture.id, ".system_generated", "logs", "transcript.jsonl"), string(row)+"\n")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(dir, args string) (string, string, error) {
+		t.Helper()
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestHandoffCLI$")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "HANDUFF_TEST_CLI="+args)
+		var summary strings.Builder
+		cmd.Stderr = &summary
+		out, err := cmd.Output()
+		return string(out), summary.String(), err
+	}
+	verify := func(expectedGoal, excludedGoal string) {
+		t.Helper()
+		out, summary, err := run(workspace, "--print")
+		if err != nil {
+			t.Fatalf("handoff: %v\n%s", err, summary)
+		}
+		if strings.TrimSpace(summary) != "Workspace: "+workspace || strings.Contains(out, "Workspace: "+workspace) {
+			t.Errorf("unexpected workspace summary: %q", summary)
+		}
+		for _, want := range []string{expectedGoal, "work.txt", "untracked.txt", "+staged value", "+unstaged value", "diff truncated"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("missing %q from handoff:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, excludedGoal) || len(out) > 6500 || !utf8.ValidString(out) {
+			t.Errorf("unexpected handoff:\n%s", out)
+		}
+	}
+	verify("Correct Antigravity goal", "Wrong Antigravity goal")
+
+	for _, fixture := range []struct {
+		id, dir, goal string
+		hour          int
+	}{
+		{"target", workspace, "Correct Codex goal", 1},
+		{"other", root, "Wrong Codex goal", 2},
+	} {
+		path := filepath.Join(codexHome, "sessions", "2026", "02", "04", "rollout-"+fixture.id+".jsonl")
+		metadata, err := json.Marshal(map[string]any{"type": "session_meta", "payload": map[string]string{"cwd": fixture.dir}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		message, err := json.Marshal(map[string]any{"type": "event_msg", "payload": map[string]string{"type": "user_message", "message": fixture.goal}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, path, string(metadata)+"\n"+string(message)+"\n")
+		stamp := time.Date(2026, 2, 4, fixture.hour, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify("Correct Codex goal", "Wrong Codex goal")
+
+	unmatched := filepath.Join(root, "unmatched")
+	mkdir(t, unmatched)
+	if out, summary, err := run(unmatched, "workspace"); err != nil || strings.TrimSpace(out) != unmatched || summary != "" {
+		t.Fatalf("expected workspace %q, got %q with stderr %q and error %v", unmatched, out, summary, err)
+	}
+	if _, summary, err := run(unmatched, "--print"); err == nil || !strings.Contains(summary, "no matching agent session") {
+		t.Fatalf("expected a clear workspace error, got %v\n%s", err, summary)
+	}
+}
+
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeFixture(t *testing.T, path, content string) {
+	t.Helper()
+	mkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+}

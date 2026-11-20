@@ -1,7 +1,7 @@
 package harvester
 
 import (
-	"bytes"
+	"fmt"
 	"os/exec"
 	"strings"
 )
@@ -37,19 +37,46 @@ func InspectGit(workspaceDir string) (*GitState, error) {
 		}
 	}
 
-	// 3. Get git diff (limit to 300 lines to avoid blowing token budget)
-	diffCmd := exec.Command("git", "diff")
-	diffCmd.Dir = workspaceDir
-	var diffOut bytes.Buffer
-	diffCmd.Stdout = &diffOut
-	if err := diffCmd.Run(); err == nil {
-		diffStr := diffOut.String()
-		lines := strings.Split(diffStr, "\n")
-		if len(lines) > 300 {
-			diffStr = strings.Join(lines[:300], "\n") + "\n... [diff truncated by handuff]"
+	// Keep the patches separate so changes that cancel out still appear.
+	for _, patch := range []struct {
+		label string
+		args  []string
+	}{
+		{"Staged changes", []string{"diff", "--no-ext-diff", "--no-textconv", "--cached"}},
+		{"Unstaged changes", []string{"diff", "--no-ext-diff", "--no-textconv"}},
+	} {
+		cmd := exec.Command("git", patch.args...)
+		cmd.Dir = workspaceDir
+		var output patchPreview
+		cmd.Stdout = &output
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("read %s: %w", patch.label, err)
 		}
-		state.Diff = diffStr
+		if output.text.Len() > 0 {
+			state.Diff += "# " + patch.label + "\n" + output.String() + "\n"
+		}
 	}
 
 	return state, nil
+}
+
+type patchPreview struct {
+	text      strings.Builder
+	truncated bool
+}
+
+func (p *patchPreview) Write(data []byte) (int, error) {
+	const maxBytes = 1300
+	remaining := maxBytes - p.text.Len()
+	p.truncated = p.truncated || len(data) > remaining
+	p.text.Write(data[:min(len(data), remaining)])
+	return len(data), nil
+}
+
+func (p *patchPreview) String() string {
+	text := strings.ToValidUTF8(p.text.String(), "")
+	if p.truncated {
+		return text + "\n... [diff truncated by handuff]\n"
+	}
+	return text
 }

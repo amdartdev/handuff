@@ -14,11 +14,15 @@ import (
 )
 
 func main() {
-	targetFlag := flag.String("target", "codex", "Target backup agent (e.g. codex, claude, cursor)")
+	targetFlag := flag.String("target", "codex", "Target backup agent (e.g. codex, antigravity, claude, cursor)")
 	printFlag := flag.Bool("print", false, "Print handoff brief to stdout instead of copying to clipboard")
 	jsonFlag := flag.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
 	outFlag := flag.String("out", "", "Write handoff brief to file instead of clipboard")
 	portFlag := flag.Int("port", 4321, "Port for daemon mode ('handuff serve')")
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage: handuff [flags] [workspace|status|serve]")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 
 	cwd, err := os.Getwd()
@@ -42,6 +46,14 @@ func main() {
 
 	if len(args) > 0 {
 		switch args[0] {
+		case "workspace":
+			if *jsonFlag {
+				json.NewEncoder(os.Stdout).Encode(map[string]string{"workspace": cwd})
+			} else {
+				fmt.Println(cwd)
+			}
+			return
+
 		case "serve":
 			server := httpadapter.NewServer(svc, *portFlag)
 			if err := server.Start(); err != nil {
@@ -87,25 +99,33 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jso
 			os.Exit(1)
 		}
 		fmt.Printf("✔ Handoff brief saved to %s\n", outFile)
+		fmt.Printf("• Workspace: %s\n", res.Session.Workspace)
 		return
 	}
 
 	if printToStdout {
 		fmt.Println(res.BriefMarkdown)
+		fmt.Fprintf(os.Stderr, "Workspace: %s\n", res.Session.Workspace)
 		return
 	}
 
 	// Default: Copy to system clipboard
 	if err := clipboard.WriteAll(res.BriefMarkdown); err != nil {
+		fmt.Fprintf(os.Stderr, "Workspace: %s\n", res.Session.Workspace)
 		fmt.Fprintf(os.Stderr, "⚠️  Failed to copy to clipboard (%v). Printing to stdout:\n\n%s\n", err, res.BriefMarkdown)
 		return
 	}
 
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	fmt.Printf("🎉 Handuff complete! Ready for %s.\n", targetAgent)
+	fmt.Printf("• Workspace: %s\n", res.Session.Workspace)
 	fmt.Printf("• Source: %s\n", res.SourceHarness)
 	fmt.Printf("• Estimated brief tokens: %d\n", res.TokenEstimate)
-	fmt.Printf("• Total session tokens: %d (~$%.3f)\n", res.Session.TokenBurn, res.Session.CostEstUSD)
+	if res.Session.CostEstUSD > 0 {
+		fmt.Printf("• Total session tokens: %d (~$%.3f)\n", res.Session.TokenBurn, res.Session.CostEstUSD)
+	} else {
+		fmt.Printf("• Total session tokens: %d\n", res.Session.TokenBurn)
+	}
 	fmt.Println("📋 Brief copied to clipboard! Paste directly into your backup agent.")
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 }
@@ -133,7 +153,9 @@ func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
 	if status.ActiveSession != nil {
 		fmt.Printf("• Active Harness: %s\n", status.ActiveSession.Harness)
 		fmt.Printf("• Tokens Burned: %d\n", status.ActiveSession.TokenBurn)
-		fmt.Printf("• Estimated Cost: $%.4f\n", status.ActiveSession.CostEstUSD)
+		if status.ActiveSession.CostEstUSD > 0 {
+			fmt.Printf("• Estimated Cost: $%.4f\n", status.ActiveSession.CostEstUSD)
+		}
 	}
 	fmt.Printf("• Dirty Files: %d\n", status.DirtyCount)
 	for _, f := range status.ActiveFiles {

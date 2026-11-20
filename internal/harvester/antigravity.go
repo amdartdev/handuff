@@ -1,30 +1,32 @@
 package harvester
 
 import (
-	"bufio"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	_ "modernc.org/sqlite"
+	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"runtime"
 	"strings"
 	"time"
 )
 
 // TranscriptLine represents a single step in Antigravity's transcript.jsonl.
 type TranscriptLine struct {
-	StepIndex        int        `json:"step_index"`
-	Source           string     `json:"source"`
-	Type             string     `json:"type"`
-	Status           string     `json:"status"`
-	CreatedAt        string     `json:"created_at"`
-	Model            string     `json:"model,omitempty"`
-	InputTokens      int        `json:"input_tokens,omitempty"`
-	OutputTokens     int        `json:"output_tokens,omitempty"`
-	CacheReadTokens  int        `json:"cache_read_tokens,omitempty"`
-	Content          string     `json:"content,omitempty"`
-	Thinking         string     `json:"thinking,omitempty"`
-	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	StepIndex       int        `json:"step_index"`
+	Source          string     `json:"source"`
+	Type            string     `json:"type"`
+	Status          string     `json:"status"`
+	CreatedAt       string     `json:"created_at"`
+	Model           string     `json:"model,omitempty"`
+	InputTokens     int        `json:"input_tokens,omitempty"`
+	OutputTokens    int        `json:"output_tokens,omitempty"`
+	CacheReadTokens int        `json:"cache_read_tokens,omitempty"`
+	Content         string     `json:"content,omitempty"`
+	Thinking        string     `json:"thinking,omitempty"`
+	ToolCalls       []ToolCall `json:"tool_calls,omitempty"`
 }
 
 type AntigravityHarvester struct{}
@@ -37,136 +39,118 @@ func (a *AntigravityHarvester) Name() string {
 	return "antigravity"
 }
 
-// getBrainPath returns the path to ~/.gemini/antigravity/brain
-func (a *AntigravityHarvester) getBrainPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	brainPath := filepath.Join(home, ".gemini", "antigravity", "brain")
-	if _, err := os.Stat(brainPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("antigravity brain directory not found at %s", brainPath)
-	}
-	return brainPath, nil
-}
-
-// Detect checks if recent readable Antigravity transcripts exist.
-func (a *AntigravityHarvester) Detect(workspaceDir string) (bool, string, error) {
-	brainPath, err := a.getBrainPath()
-	if err != nil {
-		return false, "", err
-	}
-
-	entries, err := os.ReadDir(brainPath)
-	if err != nil {
-		return false, "", err
-	}
-
-	// Sort directories by modification time (most recent first)
-	type dirWithTime struct {
-		name    string
-		modTime time.Time
-	}
-	var dirs []dirWithTime
-	for _, entry := range entries {
-		if entry.IsDir() && entry.Name() != "tempmediaStorage" {
-			info, err := entry.Info()
-			if err == nil {
-				dirs = append(dirs, dirWithTime{name: entry.Name(), modTime: info.ModTime()})
-			}
-		}
-	}
-
-	sort.Slice(dirs, func(i, j int) bool {
-		return dirs[i].modTime.After(dirs[j].modTime)
-	})
-
-	for _, d := range dirs {
-		candidate := filepath.Join(brainPath, d.name, ".system_generated", "logs", "transcript.jsonl")
-		f, err := os.Open(candidate)
-		if err == nil {
-			f.Close()
-			return true, d.name, nil
-		}
-	}
-
-	return false, "", nil
-}
-
-// Harvest reads the most recent Antigravity transcript and distills the session state.
 func (a *AntigravityHarvester) Harvest(workspaceDir string) (*SessionState, error) {
-	brainPath, err := a.getBrainPath()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-
-	found, latestSessionID, err := a.Detect(workspaceDir)
-	if err != nil || !found {
-		return nil, fmt.Errorf("no active Antigravity session found")
+	root := filepath.Join(home, ".gemini", "antigravity")
+	database := filepath.Join(root, "conversation_summaries.db")
+	if _, err := os.Stat(database); err != nil {
+		return nil, err
 	}
-
-	transcriptPath := filepath.Join(brainPath, latestSessionID, ".system_generated", "logs", "transcript.jsonl")
-	file, err := os.Open(transcriptPath)
+	path := filepath.ToSlash(database)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
-		return nil, fmt.Errorf("failed to open transcript at %s: %w", transcriptPath, err)
+		return nil, err
 	}
-	defer file.Close()
-
-	state := &SessionState{
-		SourceHarness: "antigravity",
-		WorkspaceDir:  workspaceDir,
-		LastUpdated:   time.Now(),
+	defer db.Close()
+	rows, err := db.Query(`SELECT conversation_id, workspace_uris FROM conversation_summaries
+  ORDER BY last_modified_time DESC, conversation_id DESC`)
+	if err != nil {
+		return nil, err
 	}
-
-	scanner := bufio.NewScanner(file)
-	// Buffer up to 1MB per line for long prompt turns
-	buf := make([]byte, 1024*1024)
-	scanner.Buffer(buf, 1024*1024)
-
-	var lastUserPrompt string
-	totalTokens := 0
-
-	for scanner.Scan() {
-		lineBytes := scanner.Bytes()
-		var tLine TranscriptLine
-		if err := json.Unmarshal(lineBytes, &tLine); err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var id, workspaces string
+		if err := rows.Scan(&id, &workspaces); err != nil {
+			return nil, err
+		}
+		if !filepath.IsLocal(id) || filepath.Base(id) != id || !matchesWorkspaceURI(workspaces, workspaceDir) {
 			continue
 		}
+		transcript := filepath.Join(root, "brain", id, ".system_generated", "logs", "transcript.jsonl")
+		state, err := readAntigravity(transcript, workspaceDir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		return state, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("no transcript with matching workspace metadata")
+}
 
-		totalTokens += tLine.InputTokens + tLine.OutputTokens
+func matchesWorkspaceURI(raw, workspaceDir string) bool {
+	var uris []string
+	if json.Unmarshal([]byte(raw), &uris) != nil {
+		return false
+	}
+	for _, value := range uris {
+		uri, err := url.Parse(value)
+		if err != nil || uri.Scheme != "file" {
+			continue
+		}
+		path := uri.Path
+		if uri.Host != "" && !strings.EqualFold(uri.Host, "localhost") {
+			if runtime.GOOS != "windows" {
+				continue
+			}
+			path = "//" + uri.Host + path
+		} else if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+			path = path[1:]
+		}
+		if sameWorkspace(filepath.FromSlash(path), workspaceDir) {
+			return true
+		}
+	}
+	return false
+}
 
-		if tLine.Type == "USER_INPUT" && tLine.Content != "" {
-			cleanPrompt := cleanUserRequest(tLine.Content)
-			if cleanPrompt != "" {
-				lastUserPrompt = cleanPrompt
+func readAntigravity(path, workspaceDir string) (*SessionState, error) {
+	state := &SessionState{SourceHarness: "antigravity", WorkspaceDir: workspaceDir}
+	var lastUserPrompt string
+	err := readJSONLines(path, func(line []byte) bool {
+		var entry TranscriptLine
+		if json.Unmarshal(line, &entry) != nil {
+			return true
+		}
+		if timestamp, err := time.Parse(time.RFC3339Nano, entry.CreatedAt); err == nil && timestamp.After(state.LastUpdated) {
+			state.LastUpdated = timestamp
+		}
+		state.TokensBurned += entry.InputTokens + entry.OutputTokens
+		if entry.Type == "USER_INPUT" {
+			if prompt := cleanUserRequest(entry.Content); prompt != "" {
+				lastUserPrompt = prompt
 				if state.Goal == "" {
-					state.Goal = cleanPrompt
+					state.Goal = prompt
 				}
 			}
 		}
-
-		if tLine.Status == "ERROR" {
-			state.LastErrors = append(state.LastErrors, tLine.Content)
+		if entry.Status == "ERROR" && strings.TrimSpace(entry.Content) != "" {
+			state.LastErrors = appendRecentError(state.LastErrors, entry.Content)
 		}
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	if lastUserPrompt != "" {
-		state.NextAction = "Continue working on: " + truncate(lastUserPrompt, 120)
+	if state.LastUpdated.IsZero() {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		state.LastUpdated = info.ModTime()
 	}
-
-	state.TokensBurned = totalTokens
-	// Estimated cost for Gemini / Claude tier (~$0.003 / 1k tokens blended approx)
-	state.EstimatedCost = (float64(totalTokens) / 1000.0) * 0.003
-
-	// Enrich with Git State
-	if gitState, err := InspectGit(workspaceDir); err == nil {
-		state.ActiveFiles = gitState.DirtyFiles
-		state.GitDiff = gitState.Diff
-	}
-
+	state.NextAction = nextAction(lastUserPrompt)
+	state.EstimatedCost = float64(state.TokensBurned) * 0.003 / 1000
 	return state, nil
 }
-
 func cleanUserRequest(raw string) string {
 	start := strings.Index(raw, "<USER_REQUEST>")
 	end := strings.Index(raw, "</USER_REQUEST>")
@@ -174,11 +158,4 @@ func cleanUserRequest(raw string) string {
 		return strings.TrimSpace(raw[start+len("<USER_REQUEST>") : end])
 	}
 	return strings.TrimSpace(raw)
-}
-
-func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
 }

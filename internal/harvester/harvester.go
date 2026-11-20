@@ -17,10 +17,10 @@ type SessionState struct {
 	LastUpdated   time.Time `json:"last_updated"`
 
 	// Task Understanding
-	Goal        string   `json:"goal"`
-	Decisions   []string `json:"decisions"`
-	LastErrors  []string `json:"last_errors"`
-	NextAction  string   `json:"next_action"`
+	Goal       string   `json:"goal"`
+	Decisions  []string `json:"decisions"`
+	LastErrors []string `json:"last_errors"`
+	NextAction string   `json:"next_action"`
 
 	// Working Set
 	ActiveFiles []string `json:"active_files"`
@@ -34,6 +34,5 @@ type SessionState struct {
 // Harvester defines the contract for reading session traces of a specific agent harness.
 type Harvester interface {
 	Name() string
-	Detect(workspaceDir string) (bool, string, error) // Returns true and session ID/path if found
 	Harvest(workspaceDir string) (*SessionState, error)
 }

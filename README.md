@@ -2,7 +2,7 @@
 
 > **"Don't let rate limits cuff your workflow. Handuff your agent."**
 
-**Handuff** is a fast, local Go CLI companion that monitors session context and subscription burn across AI coding agents (Antigravity, Codex, Claude Code, Cursor) and generates 1-click compressed handoff briefs when you hit a rate limit or context wall mid-refactor.
+**Handuff** is a local Go CLI that turns Antigravity or Codex session context and Git changes into a compact handoff brief when you need to switch coding agents.
 
 ---
 
@@ -35,31 +35,34 @@ When an agent hits a rolling rate limit or context compaction wipes key decision
 #    formats brief, and copies straight to clipboard:
 $ handuff
 
-# 2. Inspect active burn rate, tokens used, and estimated cost:
+# 2. Inspect active session, token usage, and changed files:
 $ handuff status
 
 # 3. Pipe directly into a secondary agent CLI:
-$ handuff | codex -
-$ handuff | claude --prompt-file -
-$ handuff | aider
+$ handuff --print | codex -
+$ handuff --print | claude --prompt-file -
+$ handuff --print | aider
 
 # 4. Save handover brief to local markdown file:
 $ handuff --out .handuff.md
-
-# 5. Background watcher (alerts before rate limit caps your session):
-$ handuff watch
 ```
+
+Run Handuff from the workspace directory recorded by the source agent. If both agents have matching sessions, Handuff uses the most recently active one. The completion summary shows Antigravity's approximate cost at a fixed blended rate of $3 USD per million tokens. For Codex, the summary shows the token count when the rollout records it and omits the dollar amount because the rollout does not establish what was charged.
+
+Run `handuff workspace` to see the absolute path Handuff will use. The handoff summary also shows this path. With `--print`, the workspace line goes to stderr so stdout contains only the Markdown brief.
+
+To hand off to Antigravity, run `handuff --target antigravity` and paste the clipboard brief into a new Antigravity chat.
 
 ---
 
 ## 🛠️ Architecture Overview
 
-- **Engine**: Single static binary written in **Go** (sub-50ms execution, zero runtime dependencies).
+- **Engine**: Go binary with an embedded SQLite driver for reading the Antigravity index. Git must be available on your PATH to capture working changes.
 - **Trace Harvesters**:
-  - **Antigravity**: Parses local session traces at `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`.
-  - **Codex / Copilot**: Parses local session files (`~/.codex/sessions/`).
-  - **Claude Code**: Parses `~/.claude/projects/` session history.
-  - **Git Engine**: Ingests `git status -s`, `git diff`, and recent commits as ground truth.
+  - **Antigravity**: Matches the workspace through `conversation_summaries.db` and parses local session traces at `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`.
+  - **Codex**: Parses local rollout files in `~/.codex/sessions/` or `$CODEX_HOME/sessions/` and matches the recorded working directory.
+  - **Claude Code and Cursor**: Planned session sources.
+  - **Git Engine**: Collects changed files plus bounded staged and unstaged patch previews.
 - **Distiller**: Extracts user goals, constraints, modified working files, last error outputs, and next actionable steps into an LLM-optimized prompt.
 - **Output**: Native system clipboard (`atotto/clipboard`), `stdout`, or `.handuff.md`.
 
@@ -67,15 +70,15 @@ $ handuff watch
 
 ## 🗺️ Roadmap & Phases
 
-- [ ] **Phase 1 (Day 1 - Core Wedge)**:
-  - Go CLI scaffold.
-  - Antigravity transcript parser + Git diff inspector.
-  - Structured Markdown brief generator.
-  - Cross-platform clipboard output (`handuff`).
-- [ ] **Phase 2 (Day 2 - Multi-Agent & Status)**:
-  - Codex / Copilot trace parser.
-  - Token and spend counter (`handuff status`).
-  - STDOUT piping (`handuff | codex`).
+- [x] **Phase 1 (Day 1 - Core Wedge)**:
+  - [x] Go CLI scaffold.
+  - [x] Antigravity transcript parser + Git diff inspector.
+  - [x] Structured Markdown brief generator.
+  - [x] Cross-platform clipboard output (`handuff`).
+- [x] **Phase 2 (Day 2 - Multi-Agent & Status)**:
+  - [x] Codex rollout parser.
+  - [x] Token and spend counter (`handuff status`).
+  - [x] STDOUT piping (`handuff --print | codex`).
 - [ ] **Phase 3 (Expansion)**:
   - Claude Code & Cursor state SQLite parsers.
   - System tray / menu-bar companion for macOS & Windows.
