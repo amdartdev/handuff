@@ -154,7 +154,7 @@ func runTray(service handuff.Service, workspace, target string) error {
 	defer cancel()
 	app.cancelWatcher = cancel
 
-	fmt.Fprintf(os.Stdout, "Handuff tray is active for %s. Choose Exit from the tray menu to stop it.\n", workspace)
+	fmt.Fprintf(os.Stdout, "Handuff tray is active for %s.\nMonitoring active AI & usage limits. Choose Exit from the tray menu to stop it.\n", workspace)
 	app.refreshAgent()
 	app.startWatcher(ctx)
 
@@ -338,7 +338,12 @@ func (app *trayApp) showMenu(hwnd, coordinates uintptr) {
 	if app.copying.Load() {
 		addTrayItem(handle, mfGrayed, copyCommand, "Preparing handoff…")
 	} else {
-		addTrayItem(handle, 0, copyCommand, "Copy handoff for "+app.target)
+		target := app.resolveTarget()
+		if app.target != "" {
+			addTrayItem(handle, 0, copyCommand, "Copy handoff for "+app.target)
+		} else {
+			addTrayItem(handle, 0, copyCommand, "Copy handoff (➔ "+target+")")
+		}
 	}
 	addTrayItem(handle, 0, exitCommand, "Exit")
 	point := trayPoint{int32(int16(coordinates)), int32(int16(coordinates >> 16))}
@@ -376,14 +381,35 @@ func (app *trayApp) refreshAgent() {
 	}()
 }
 
+func (app *trayApp) resolveTarget() string {
+	if app.target != "" {
+		return app.target
+	}
+	status := app.status.Load()
+	if status != nil && status.ActiveSession != nil {
+		switch strings.ToLower(status.ActiveSession.Harness) {
+		case "codex":
+			return "antigravity"
+		case "antigravity":
+			return "codex"
+		case "claude":
+			return "cursor"
+		case "cursor":
+			return "claude"
+		}
+	}
+	return "codex"
+}
+
 func (app *trayApp) copyHandoff() {
 	if !app.copying.CompareAndSwap(false, true) {
 		return
 	}
+	target := app.resolveTarget()
 	go func() {
 		defer app.copying.Store(false)
 		result, err := app.service.GenerateHandoff(context.Background(), &handuff.HandoffRequest{
-			WorkspaceDir: app.workspace, TargetAgent: app.target,
+			WorkspaceDir: app.workspace, TargetAgent: target,
 		})
 		if err == nil {
 			err = clipboard.WriteAll(result.BriefMarkdown)

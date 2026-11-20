@@ -40,7 +40,7 @@ $ handuff --print | aider
 $ handuff --out .handuff.md
 ```
 
-On Windows, run `handuff --target cursor tray` from the workspace you want to watch. The notification-area companion runs an active background watcher that monitors the workspace in real time. The moment a new AI takes over operation, Handuff updates its tray tooltip (`Handuff · <agent>: <used_percent>% · <workspace>`), posts a native Windows balloon notification alerting you to the active AI, and displays accurate usage limit windows and token burn in the menu. Choose **Exit** from the menu to stop the companion.
+On Windows, run `handuff tray` (or `handuff tray [workspace]`) from the command line whenever you want the tray companion running. You don't need to specify a target agent; Handuff acts as an ambient monitor tracking active AI sessions, token burn, and quota limits in real time. If you do decide to copy a handoff brief, it intelligently defaults the target to your alternate agent (or you can override it with `handuff --target cursor tray`). Open the hidden-icons area if the icon is tucked away. Choose **Exit** from the menu to stop the companion.
 
 `handuff status`, `handuff status --json`, and the Windows tray menu show the latest quota windows recorded by the active agent. Frontends can read the same `usage_limits` array through the Go service or the daemon's `GET /api/status?dir=<workspacePath>`. Each window includes the used percentage, observation time, and reset time when provided. The tray automatically stays updated in the background without requiring manual clicks.
 

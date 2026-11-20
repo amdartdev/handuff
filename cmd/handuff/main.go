@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	targetFlag := flag.String("target", "codex", "Agent receiving the handoff (e.g. codex, antigravity, claude, cursor)")
+	targetFlag := flag.String("target", "", "Agent receiving the handoff (e.g. codex, antigravity, claude, cursor; defaults to auto)")
 	printFlag := flag.Bool("print", false, "Print handoff brief to stdout instead of copying to clipboard")
 	jsonFlag := flag.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
 	outFlag := flag.String("out", "", "Write handoff brief to file instead of clipboard")
@@ -67,11 +67,11 @@ func main() {
 			runStatus(svc, cwd, *jsonFlag)
 			return
 		case "tray":
-			if len(args) != 1 {
-				fmt.Fprintln(os.Stderr, "Usage: handuff [--target agent] tray")
-				os.Exit(1)
+			target := *targetFlag
+			if len(args) > 1 {
+				cwd = args[1]
 			}
-			if err := runTray(svc, cwd, *targetFlag); err != nil {
+			if err := runTray(svc, cwd, target); err != nil {
 				fmt.Fprintf(os.Stderr, "Tray error: %v\n", err)
 				os.Exit(1)
 			}
@@ -79,7 +79,11 @@ func main() {
 		}
 	}
 
-	runHandoff(svc, cwd, *targetFlag, *printFlag, *jsonFlag, *outFlag)
+	target := *targetFlag
+	if target == "" {
+		target = "codex"
+	}
+	runHandoff(svc, cwd, target, *printFlag, *jsonFlag, *outFlag)
 }
 
 func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jsonOutput bool, outFile string) {
