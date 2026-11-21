@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
+)
+
+var (
+	gitRootMu    sync.RWMutex
+	gitRootCache = make(map[string]string)
 )
 
 func openSessionDB(path string) (*sql.DB, error) {
@@ -51,23 +56,47 @@ func sameWorkspace(path, workspace string) bool {
 }
 
 func findGitRoot(dir string) string {
+	if dir == "" {
+		return ""
+	}
 	if !filepath.IsAbs(dir) {
 		abs, err := filepath.Abs(dir)
 		if err == nil {
 			dir = abs
 		}
 	}
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
+	dir = filepath.Clean(dir)
+	cacheKey := dir
+	if runtime.GOOS == "windows" {
+		cacheKey = strings.ToLower(dir)
 	}
-	root := strings.TrimSpace(string(out))
-	if root != "" {
-		return filepath.Clean(root)
+
+	gitRootMu.RLock()
+	cached, ok := gitRootCache[cacheKey]
+	gitRootMu.RUnlock()
+	if ok {
+		return cached
 	}
-	return ""
+
+	curr := dir
+	found := ""
+	for {
+		gitPath := filepath.Join(curr, ".git")
+		if _, err := os.Stat(gitPath); err == nil {
+			found = curr
+			break
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr || parent == "." {
+			break
+		}
+		curr = parent
+	}
+
+	gitRootMu.Lock()
+	gitRootCache[cacheKey] = found
+	gitRootMu.Unlock()
+	return found
 }
 
 func workspaceMatches(sessionDir, targetDir string) bool {

@@ -42,7 +42,7 @@ func NewService() *DefaultService {
 
 // GetStatus returns the current active session state and working memory.
 func (s *DefaultService) GetStatus(ctx context.Context, workspaceDir string) (*SessionStatus, error) {
-	state, hName, err := s.harvestActive(workspaceDir)
+	state, hName, err := s.harvestActive(ctx, workspaceDir)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 		req.TargetAgent = "codex"
 	}
 
-	state, hName, err := s.harvestActive(req.WorkspaceDir)
+	state, hName, err := s.harvestActive(ctx, req.WorkspaceDir)
 	if err != nil {
 		return nil, err
 	}
@@ -121,10 +121,13 @@ func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-
 	return ch, nil
 }
 
-func (s *DefaultService) harvestActive(workspaceDir string) (*harvester.SessionState, string, error) {
+func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string) (*harvester.SessionState, string, error) {
 	var latest *harvester.SessionState
 	var failures []error
 	for _, h := range s.harvesters {
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
 		state, err := h.Harvest(workspaceDir)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", h.Name(), err))

@@ -113,7 +113,7 @@ func (a *AntigravityHarvester) harvestFromBrainTranscripts(root, workspaceDir st
 		return 0
 	})
 
-	limit := min(len(dirs), 15)
+	limit := min(len(dirs), 10)
 	for _, d := range dirs[:limit] {
 		transcript := filepath.Join(brainPath, d.name, ".system_generated", "logs", "transcript.jsonl")
 		if transcriptTouchesWorkspace(transcript, workspaceDir) {
@@ -136,7 +136,12 @@ func transcriptTouchesWorkspace(transcriptPath, workspaceDir string) bool {
 	}
 
 	var matched bool
+	linesScanned := 0
 	_ = readJSONLines(transcriptPath, func(line []byte) bool {
+		linesScanned++
+		if linesScanned > 200 {
+			return false
+		}
 		lowerLine := strings.ToLower(string(line))
 		if strings.Contains(lowerLine, lowerWorkspace) || strings.Contains(lowerLine, lowerSlash) {
 			matched = true
