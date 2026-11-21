@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"handuff/pkg/handuff"
 )
 
 func TestHandoffCLI(t *testing.T) {
@@ -302,5 +305,59 @@ func writeFixture(t *testing.T, path, content string) {
 	mkdir(t, filepath.Dir(path))
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBrainTranscriptFallback(t *testing.T) {
+	root := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err == nil {
+				_ = os.Chmod(path, 0777)
+			}
+			return nil
+		})
+	})
+	workspace := filepath.Join(root, "handuff-repo")
+	mkdir(t, workspace)
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "unused-gitconfig"))
+
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = workspace
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	brainDir := filepath.Join(home, ".gemini", "antigravity", "brain", "fallback-session", ".system_generated", "logs")
+	mkdir(t, brainDir)
+	transcript := filepath.Join(brainDir, "transcript.jsonl")
+	writeFixture(t, transcript, `{"type":"USER_INPUT","content":"<USER_REQUEST>Fix brain fallback</USER_REQUEST>","created_at":"2026-02-10T12:00:00Z"}
+{"type":"PLANNER_RESPONSE","content":"Editing file `+filepath.ToSlash(filepath.Join(workspace, "main.go"))+`","created_at":"2026-02-10T12:01:00Z"}
+`)
+
+	svc := handuff.NewService()
+	status, err := svc.GetStatus(context.Background(), workspace)
+	if err != nil {
+		t.Fatalf("expected successful harvest via brain fallback, got error: %v", err)
+	}
+	if status.ActiveSession == nil || status.ActiveSession.Harness != "antigravity" {
+		t.Fatalf("expected active harness 'antigravity', got: %v", status.ActiveSession)
+	}
+	if !strings.Contains(status.Goal, "Fix brain fallback") {
+		t.Fatalf("expected goal to contain 'Fix brain fallback', got: %q", status.Goal)
+	}
+
+	subDir := filepath.Join(workspace, "cmd", "sub")
+	mkdir(t, subDir)
+	subStatus, err := svc.GetStatus(context.Background(), subDir)
+	if err != nil {
+		t.Fatalf("expected subdirectory to resolve via git root, got: %v", err)
+	}
+	if subStatus.ActiveSession == nil || subStatus.ActiveSession.Harness != "antigravity" {
+		t.Fatalf("expected active harness 'antigravity' from subdir, got: %v", subStatus.ActiveSession)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,6 +48,41 @@ func sameWorkspace(path, workspace string) bool {
 		return strings.EqualFold(path, workspace)
 	}
 	return path == workspace
+}
+
+func findGitRoot(dir string) string {
+	if !filepath.IsAbs(dir) {
+		abs, err := filepath.Abs(dir)
+		if err == nil {
+			dir = abs
+		}
+	}
+	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	root := strings.TrimSpace(string(out))
+	if root != "" {
+		return filepath.Clean(root)
+	}
+	return ""
+}
+
+func workspaceMatches(sessionDir, targetDir string) bool {
+	if sessionDir == "" || targetDir == "" {
+		return false
+	}
+	if sameWorkspace(sessionDir, targetDir) {
+		return true
+	}
+	rootA := findGitRoot(sessionDir)
+	rootB := findGitRoot(targetDir)
+	if rootA != "" && rootB != "" && sameWorkspace(rootA, rootB) {
+		return true
+	}
+	return false
 }
 
 func readJSONLines(path string, visit func([]byte) bool) error {

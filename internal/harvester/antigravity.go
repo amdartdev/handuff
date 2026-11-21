@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -42,9 +43,15 @@ func (a *AntigravityHarvester) Harvest(workspaceDir string) (*SessionState, erro
 	}
 	root := filepath.Join(home, ".gemini", "antigravity")
 	database := filepath.Join(root, "conversation_summaries.db")
-	if _, err := os.Stat(database); err != nil {
-		return nil, err
+	if _, err := os.Stat(database); err == nil {
+		if state, err := a.harvestFromDB(database, root, workspaceDir); err == nil && state != nil {
+			return state, nil
+		}
 	}
+	return a.harvestFromBrainTranscripts(root, workspaceDir)
+}
+
+func (a *AntigravityHarvester) harvestFromDB(database, root, workspaceDir string) (*SessionState, error) {
 	db, err := openSessionDB(database)
 	if err != nil {
 		return nil, err
@@ -77,13 +84,81 @@ func (a *AntigravityHarvester) Harvest(workspaceDir string) (*SessionState, erro
 	return nil, fmt.Errorf("no transcript with matching workspace metadata")
 }
 
+func (a *AntigravityHarvester) harvestFromBrainTranscripts(root, workspaceDir string) (*SessionState, error) {
+	brainPath := filepath.Join(root, "brain")
+	entries, err := os.ReadDir(brainPath)
+	if err != nil {
+		return nil, err
+	}
+	type dirInfo struct {
+		name    string
+		modTime time.Time
+	}
+	var dirs []dirInfo
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != "tempmediaStorage" {
+			info, err := entry.Info()
+			if err == nil {
+				dirs = append(dirs, dirInfo{name: entry.Name(), modTime: info.ModTime()})
+			}
+		}
+	}
+	slices.SortFunc(dirs, func(a, b dirInfo) int {
+		if a.modTime.After(b.modTime) {
+			return -1
+		}
+		if a.modTime.Before(b.modTime) {
+			return 1
+		}
+		return 0
+	})
+
+	limit := min(len(dirs), 15)
+	for _, d := range dirs[:limit] {
+		transcript := filepath.Join(brainPath, d.name, ".system_generated", "logs", "transcript.jsonl")
+		if transcriptTouchesWorkspace(transcript, workspaceDir) {
+			return readAntigravity(transcript, workspaceDir)
+		}
+	}
+	return nil, fmt.Errorf("no transcript with matching workspace metadata")
+}
+
+func transcriptTouchesWorkspace(transcriptPath, workspaceDir string) bool {
+	workspaceDir = filepath.Clean(workspaceDir)
+	slashPath := filepath.ToSlash(workspaceDir)
+	lowerWorkspace := strings.ToLower(workspaceDir)
+	lowerSlash := strings.ToLower(slashPath)
+	gitRoot := findGitRoot(workspaceDir)
+	var lowerGitRoot, lowerGitSlash string
+	if gitRoot != "" {
+		lowerGitRoot = strings.ToLower(gitRoot)
+		lowerGitSlash = strings.ToLower(filepath.ToSlash(gitRoot))
+	}
+
+	var matched bool
+	_ = readJSONLines(transcriptPath, func(line []byte) bool {
+		lowerLine := strings.ToLower(string(line))
+		if strings.Contains(lowerLine, lowerWorkspace) || strings.Contains(lowerLine, lowerSlash) {
+			matched = true
+			return false
+		}
+		if gitRoot != "" && (strings.Contains(lowerLine, lowerGitRoot) || strings.Contains(lowerLine, lowerGitSlash)) {
+			matched = true
+			return false
+		}
+		return true
+	})
+	return matched
+}
+
 func matchesWorkspaceURI(raw, workspaceDir string) bool {
 	var uris []string
 	if json.Unmarshal([]byte(raw), &uris) != nil {
 		return false
 	}
 	for _, value := range uris {
-		if sameWorkspace(fileURIPath(value), workspaceDir) {
+		p := fileURIPath(value)
+		if p != "" && workspaceMatches(p, workspaceDir) {
 			return true
 		}
 	}

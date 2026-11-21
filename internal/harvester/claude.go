@@ -100,7 +100,7 @@ func readClaudeSession(path string, state *SessionState) error {
 			if record.CWD == "" {
 				return true
 			}
-			workspaceMatched = sameWorkspace(record.CWD, state.WorkspaceDir)
+			workspaceMatched = workspaceMatches(record.CWD, state.WorkspaceDir)
 			if !workspaceMatched {
 				return false
 			}

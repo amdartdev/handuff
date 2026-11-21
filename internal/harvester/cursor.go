@@ -81,7 +81,7 @@ func cursorWorkspaceMatches(metadata []byte, workspaceDir string) bool {
 	if json.Unmarshal(metadata, &record) != nil {
 		return false
 	}
-	if sameWorkspace(fileURIPath(record.Folder), workspaceDir) {
+	if workspaceMatches(fileURIPath(record.Folder), workspaceDir) {
 		return true
 	}
 	path := fileURIPath(record.Workspace)
@@ -106,7 +106,7 @@ func cursorWorkspaceMatches(metadata []byte, workspaceDir string) bool {
 				root = filepath.Join(filepath.Dir(path), root)
 			}
 		}
-		if sameWorkspace(root, workspaceDir) {
+		if workspaceMatches(root, workspaceDir) {
 			return true
 		}
 	}

@@ -74,7 +74,7 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 			if json.Unmarshal(line, &record) != nil {
 				return true
 			}
-			matches = record.Type == "session_meta" && sameWorkspace(record.Payload.CWD, workspaceDir)
+			matches = record.Type == "session_meta" && workspaceMatches(record.Payload.CWD, workspaceDir)
 			return false
 		})
 		if err == nil && matches {
