@@ -93,5 +93,6 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
   - [x] Claude Code session transcript parser.
   - [x] Cursor session parser.
   - [x] Windows system tray companion.
-  - [x] macOS menu-bar companion implementation. Interactive validation on macOS is pending.
+  - [x] macOS menu-bar companion implementation.
+  - [ ] When a Mac is available, build with cgo enabled and test the menu-bar companion. Confirm that the menu shows the active agent and available quota, that a copied brief pastes correctly, and that **Quit Handuff** removes the menu item.
   - Predictive rate-limit alerts.
