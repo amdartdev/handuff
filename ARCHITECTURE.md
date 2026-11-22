@@ -90,3 +90,28 @@ type Event struct {
 ```
 
 Any UI can subscribe to this stream over Go channels or SSE (`/api/events`) to show real-time burn gauges and trigger rate-limit warning banners before the model hits its quota wall.
+
+---
+
+## 4. Git Workflow & Branching Governance (`dev` as Source of Truth)
+
+To ensure stability across multi-agent handoffs and continuous development, all contributors and AI agents must strictly follow the `dev`-centric branching model:
+
+```
+[feat/* / fix/*] ───► PR / Merge ───► [dev] (Integration / Source of Truth)
+                                         │
+                                         ▼ (Release PR only)
+                                      [main] (Production / Stable)
+```
+
+### Architectural Rules for Git Operations:
+1. **`dev` is the Single Source of Truth**:
+   - All ongoing development, integration, and feature staging happens on the `dev` branch.
+   - All new feature branches (`feat/...`) or bugfix branches (`fix/...`) **must branch off `dev`**.
+2. **`main` is Protected / Production Only**:
+   - Direct commits or direct pushes from feature branches to `main` are strictly prohibited.
+   - `main` receives updates exclusively through pull requests merged from `dev` after verification.
+3. **Agent Protocol**:
+   - Any AI agent (Antigravity, Codex, Claude Code, Cursor) starting a new task must verify it is branching from `dev` (`git checkout dev && git pull && git checkout -b feat/<name>`).
+   - When a task is complete and tests pass, the branch is merged into `dev`.
+
