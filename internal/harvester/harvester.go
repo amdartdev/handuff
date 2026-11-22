@@ -1,6 +1,9 @@
 package harvester
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // ToolCall represents a tool action performed by an agent.
 type ToolCall struct {
@@ -42,5 +45,5 @@ type UsageLimit struct {
 // Harvester defines the contract for reading session traces of a specific agent harness.
 type Harvester interface {
 	Name() string
-	Harvest(workspaceDir string) (*SessionState, error)
+	Harvest(ctx context.Context, workspaceDir string) (*SessionState, error)
 }

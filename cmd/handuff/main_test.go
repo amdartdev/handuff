@@ -105,7 +105,9 @@ func TestHandoffCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(exe, "-test.run=^TestHandoffCLI$")
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestHandoffCLI$")
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "HANDUFF_TEST_CLI="+args)
 		var summary strings.Builder

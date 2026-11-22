@@ -1,6 +1,7 @@
 package harvester
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +13,7 @@ type ClaudeHarvester struct{}
 
 func (ClaudeHarvester) Name() string { return "claude" }
 
-func (h ClaudeHarvester) Harvest(workspaceDir string) (*SessionState, error) {
+func (h ClaudeHarvester) Harvest(ctx context.Context, workspaceDir string) (*SessionState, error) {
 	configDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if configDir == "" {
 		home, err := os.UserHomeDir()
@@ -28,6 +29,9 @@ func (h ClaudeHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 	}
 	var latest *SessionState
 	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !dir.IsDir() {
 			continue
 		}
@@ -37,6 +41,9 @@ func (h ClaudeHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 			continue
 		}
 		for _, file := range files {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if !file.Type().IsRegular() || filepath.Ext(file.Name()) != ".jsonl" {
 				continue
 			}
@@ -45,7 +52,7 @@ func (h ClaudeHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 				continue
 			}
 			state := &SessionState{SourceHarness: h.Name(), WorkspaceDir: workspaceDir, LastUpdated: info.ModTime()}
-			if err := readClaudeSession(filepath.Join(project, file.Name()), state); err == nil && state.Goal != "" {
+			if err := readClaudeSession(ctx, filepath.Join(project, file.Name()), state); err == nil && state.Goal != "" {
 				latest = state
 			}
 		}
@@ -73,10 +80,10 @@ func claudeBlocks(content json.RawMessage) []claudeBlock {
 	return blocks
 }
 
-func readClaudeSession(path string, state *SessionState) error {
+func readClaudeSession(ctx context.Context, path string, state *SessionState) error {
 	var workspaceMatched bool
 	usageByMessage := make(map[string]int)
-	return readJSONLines(path, func(line []byte) bool {
+	return readJSONLines(ctx, path, func(line []byte) bool {
 		var record struct {
 			Type        string `json:"type"`
 			CWD         string `json:"cwd"`

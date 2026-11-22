@@ -155,12 +155,6 @@ func runTray(service handuff.Service, workspace, target string) error {
 	app.cancelWatcher = cancel
 
 	fmt.Fprintf(os.Stdout, "Handuff tray is active for %s.\nMonitoring active AI & usage limits. Choose Exit from the tray menu to stop it.\n", workspace)
-	initCtx, initCancel := context.WithTimeout(ctx, 2*time.Second)
-	if initStatus, err := app.service.GetStatus(initCtx, app.workspace); err == nil {
-		app.status.Store(initStatus)
-		app.updateTooltip(initStatus)
-	}
-	initCancel()
 	app.startWatcher(ctx)
 
 	for !app.exit {
@@ -243,9 +237,9 @@ func (app *trayApp) notifyTakeover(harness string, status *handuff.SessionStatus
 }
 
 func (app *trayApp) startWatcher(ctx context.Context) {
-	ticker := time.NewTicker(1500 * time.Millisecond)
 	go func() {
-		defer ticker.Stop()
+		timer := time.NewTimer(0)
+		defer timer.Stop()
 		var lastHarness string
 		var initialized bool
 
@@ -253,10 +247,8 @@ func (app *trayApp) startWatcher(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				if app.exit {
-					return
-				}
+			case <-timer.C:
+				timer.Reset(5 * time.Second)
 				if !app.refreshing.CompareAndSwap(false, true) {
 					continue
 				}
@@ -381,9 +373,7 @@ func (app *trayApp) refreshAgent() {
 	}
 	go func() {
 		defer app.refreshing.Store(false)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		status, err := app.service.GetStatus(ctx, app.workspace)
+		status, err := app.service.GetStatus(context.Background(), app.workspace)
 		if err != nil {
 			return
 		}

@@ -1,9 +1,11 @@
 package harvester
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // GitState holds the active git status and diff for the workspace.
@@ -14,19 +16,23 @@ type GitState struct {
 }
 
 // InspectGit gathers uncommitted files and diff from the workspace.
-func InspectGit(workspaceDir string) (*GitState, error) {
+func InspectGit(ctx context.Context, workspaceDir string, includeDiff bool) (*GitState, error) {
 	state := &GitState{}
+	command := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
+		cmd.Dir = workspaceDir
+		cmd.WaitDelay = 250 * time.Millisecond
+		return cmd
+	}
 
 	// 1. Get branch
-	branchCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-	branchCmd.Dir = workspaceDir
+	branchCmd := command("rev-parse", "--abbrev-ref", "HEAD")
 	if out, err := branchCmd.Output(); err == nil {
 		state.Branch = strings.TrimSpace(string(out))
 	}
 
 	// 2. Get dirty files (status -s)
-	statusCmd := exec.Command("git", "status", "-s")
-	statusCmd.Dir = workspaceDir
+	statusCmd := command("status", "-s")
 	if out, err := statusCmd.Output(); err == nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		for _, line := range lines {
@@ -35,6 +41,9 @@ func InspectGit(workspaceDir string) (*GitState, error) {
 				state.DirtyFiles = append(state.DirtyFiles, trimmed)
 			}
 		}
+	}
+	if ctx.Err() != nil || !includeDiff {
+		return state, ctx.Err()
 	}
 
 	// Keep the patches separate so changes that cancel out still appear.
@@ -45,12 +54,11 @@ func InspectGit(workspaceDir string) (*GitState, error) {
 		{"Staged changes", []string{"diff", "--no-ext-diff", "--no-textconv", "--cached"}},
 		{"Unstaged changes", []string{"diff", "--no-ext-diff", "--no-textconv"}},
 	} {
-		cmd := exec.Command("git", patch.args...)
-		cmd.Dir = workspaceDir
+		cmd := command(patch.args...)
 		var output patchPreview
 		cmd.Stdout = &output
 		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("read %s: %w", patch.label, err)
+			return state, fmt.Errorf("read %s: %w", patch.label, err)
 		}
 		if output.text.Len() > 0 {
 			state.Diff += "# " + patch.label + "\n" + output.String() + "\n"

@@ -1,6 +1,7 @@
 package harvester
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -35,7 +36,7 @@ type cursorBubble struct {
 	Text string `json:"text"`
 }
 
-func (h CursorHarvester) Harvest(workspaceDir string) (*SessionState, error) {
+func (h CursorHarvester) Harvest(ctx context.Context, workspaceDir string) (*SessionState, error) {
 	userDir, err := cursorUserDir()
 	if err != nil {
 		return nil, err
@@ -52,6 +53,9 @@ func (h CursorHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 	defer global.Close()
 	var latest *SessionState
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !entry.IsDir() {
 			continue
 		}
@@ -64,7 +68,7 @@ func (h CursorHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 		if err != nil {
 			continue
 		}
-		latest = readCursorWorkspace(workspace, global, workspaceDir, latest)
+		latest = readCursorWorkspace(ctx, workspace, global, workspaceDir, latest)
 		workspace.Close()
 	}
 	if latest == nil {
@@ -113,9 +117,9 @@ func cursorWorkspaceMatches(metadata []byte, workspaceDir string) bool {
 	return false
 }
 
-func readCursorWorkspace(workspace, global *sql.DB, workspaceDir string, latest *SessionState) *SessionState {
+func readCursorWorkspace(ctx context.Context, workspace, global *sql.DB, workspaceDir string, latest *SessionState) *SessionState {
 	var raw []byte
-	if err := workspace.QueryRow(`SELECT value FROM ItemTable WHERE key = 'composer.composerData'`).Scan(&raw); err != nil {
+	if err := workspace.QueryRowContext(ctx, `SELECT value FROM ItemTable WHERE key = 'composer.composerData'`).Scan(&raw); err != nil {
 		return latest
 	}
 	var index struct {
@@ -125,6 +129,9 @@ func readCursorWorkspace(workspace, global *sql.DB, workspaceDir string, latest 
 		return latest
 	}
 	for _, head := range index.AllComposers {
+		if ctx.Err() != nil {
+			return latest
+		}
 		if head.ID == "" {
 			continue
 		}
@@ -133,7 +140,7 @@ func readCursorWorkspace(workspace, global *sql.DB, workspaceDir string, latest 
 			Headers      []cursorBubble `json:"fullConversationHeadersOnly"`
 			Conversation []cursorBubble `json:"conversation"`
 		}
-		if !readCursorValue(global, workspace, "composerData:"+head.ID, &composer) {
+		if !readCursorValue(ctx, global, workspace, "composerData:"+head.ID, &composer) {
 			continue
 		}
 		updated := max(head.LastUpdated, composer.LastUpdated, head.CreatedAt, composer.CreatedAt)
@@ -147,11 +154,14 @@ func readCursorWorkspace(workspace, global *sql.DB, workspaceDir string, latest 
 			bubbles = composer.Conversation
 		}
 		for _, bubble := range bubbles {
+			if ctx.Err() != nil {
+				return latest
+			}
 			if bubble.Type != 1 && bubble.Type != 0 {
 				continue
 			}
 			if bubble.Text == "" && bubble.ID != "" {
-				readCursorValue(global, workspace, "bubbleId:"+head.ID+":"+bubble.ID, &bubble)
+				readCursorValue(ctx, global, workspace, "bubbleId:"+head.ID+":"+bubble.ID, &bubble)
 			}
 			if prompt := strings.TrimSpace(bubble.Text); bubble.Type == 1 && prompt != "" {
 				if state.Goal == "" {
@@ -167,10 +177,10 @@ func readCursorWorkspace(workspace, global *sql.DB, workspaceDir string, latest 
 	return latest
 }
 
-func readCursorValue(global, workspace *sql.DB, key string, value any) bool {
+func readCursorValue(ctx context.Context, global, workspace *sql.DB, key string, value any) bool {
 	for _, db := range []*sql.DB{global, workspace} {
 		var raw []byte
-		if err := db.QueryRow(`SELECT value FROM cursorDiskKV WHERE key = ?`, key).Scan(&raw); err == nil {
+		if err := db.QueryRowContext(ctx, `SELECT value FROM cursorDiskKV WHERE key = ?`, key).Scan(&raw); err == nil {
 			return json.Unmarshal(raw, value) == nil
 		}
 	}

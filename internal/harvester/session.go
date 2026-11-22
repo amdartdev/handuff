@@ -2,6 +2,7 @@ package harvester
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"net/url"
 	"os"
@@ -114,7 +115,10 @@ func workspaceMatches(sessionDir, targetDir string) bool {
 	return false
 }
 
-func readJSONLines(path string, visit func([]byte) bool) error {
+func readJSONLines(ctx context.Context, path string, visit func([]byte) bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -123,6 +127,9 @@ func readJSONLines(path string, visit func([]byte) bool) error {
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !visit(scanner.Bytes()) {
 			break
 		}

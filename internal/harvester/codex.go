@@ -1,6 +1,7 @@
 package harvester
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -46,7 +47,7 @@ type codexLimitWindow struct {
 	ResetsAt      int64    `json:"resets_at"`
 }
 
-func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
+func (CodexHarvester) Harvest(ctx context.Context, workspaceDir string) (*SessionState, error) {
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		userHome, err := os.UserHomeDir()
@@ -58,6 +59,9 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 	var selected string
 	var latest time.Time
 	err := filepath.WalkDir(filepath.Join(home, "sessions"), func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			return err
 		}
@@ -69,7 +73,7 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 			return nil
 		}
 		var matches bool
-		err = readJSONLines(path, func(line []byte) bool {
+		err = readJSONLines(ctx, path, func(line []byte) bool {
 			var record codexEntry
 			if json.Unmarshal(line, &record) != nil {
 				return true
@@ -92,7 +96,7 @@ func (CodexHarvester) Harvest(workspaceDir string) (*SessionState, error) {
 	var lastEventPrompt, lastResponsePrompt string
 	var firstResponsePrompt string
 	limitsByBucket := make(map[string][]UsageLimit)
-	err = readJSONLines(selected, func(line []byte) bool {
+	err = readJSONLines(ctx, selected, func(line []byte) bool {
 		var record codexEntry
 		if json.Unmarshal(line, &record) != nil {
 			return true

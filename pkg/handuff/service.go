@@ -42,7 +42,7 @@ func NewService() *DefaultService {
 
 // GetStatus returns the current active session state and working memory.
 func (s *DefaultService) GetStatus(ctx context.Context, workspaceDir string) (*SessionStatus, error) {
-	state, hName, err := s.harvestActive(ctx, workspaceDir)
+	state, hName, err := s.harvestActive(ctx, workspaceDir, false)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 		req.TargetAgent = "codex"
 	}
 
-	state, hName, err := s.harvestActive(ctx, req.WorkspaceDir)
+	state, hName, err := s.harvestActive(ctx, req.WorkspaceDir, true)
 	if err != nil {
 		return nil, err
 	}
@@ -121,14 +121,16 @@ func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-
 	return ch, nil
 }
 
-func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string) (*harvester.SessionState, string, error) {
+func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string, includeDiff bool) (*harvester.SessionState, string, error) {
+	scanCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	var latest *harvester.SessionState
 	var failures []error
 	for _, h := range s.harvesters {
-		if ctx.Err() != nil {
-			return nil, "", ctx.Err()
+		if err := scanCtx.Err(); err != nil {
+			return nil, "", fmt.Errorf("scan agent sessions: %w", err)
 		}
-		state, err := h.Harvest(workspaceDir)
+		state, err := h.Harvest(scanCtx, workspaceDir)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", h.Name(), err))
 			continue
@@ -137,13 +139,24 @@ func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string)
 			latest = state
 		}
 	}
+	if err := scanCtx.Err(); err != nil {
+		return nil, "", fmt.Errorf("scan agent sessions: %w", err)
+	}
 	if latest == nil {
 		return nil, "", fmt.Errorf("no matching agent session for workspace %q: %w", workspaceDir, errors.Join(failures...))
 	}
-	gitState, err := harvester.InspectGit(workspaceDir)
-	if err == nil {
+	gitCtx, cancelGit := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelGit()
+	gitState, gitErr := harvester.InspectGit(gitCtx, workspaceDir, includeDiff)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if gitState != nil {
 		latest.ActiveFiles = gitState.DirtyFiles
 		latest.GitDiff = gitState.Diff
+	}
+	if gitErr != nil && gitCtx.Err() != nil {
+		latest.LastErrors = append(latest.LastErrors, "Git inspection timed out; working tree details may be incomplete.")
 	}
 	return latest, latest.SourceHarness, nil
 }

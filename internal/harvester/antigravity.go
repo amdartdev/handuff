@@ -1,6 +1,7 @@
 package harvester
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -36,7 +37,7 @@ func (a *AntigravityHarvester) Name() string {
 	return "antigravity"
 }
 
-func (a *AntigravityHarvester) Harvest(workspaceDir string) (*SessionState, error) {
+func (a *AntigravityHarvester) Harvest(ctx context.Context, workspaceDir string) (*SessionState, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -44,20 +45,20 @@ func (a *AntigravityHarvester) Harvest(workspaceDir string) (*SessionState, erro
 	root := filepath.Join(home, ".gemini", "antigravity")
 	database := filepath.Join(root, "conversation_summaries.db")
 	if _, err := os.Stat(database); err == nil {
-		if state, err := a.harvestFromDB(database, root, workspaceDir); err == nil && state != nil {
+		if state, err := a.harvestFromDB(ctx, database, root, workspaceDir); err == nil && state != nil {
 			return state, nil
 		}
 	}
-	return a.harvestFromBrainTranscripts(root, workspaceDir)
+	return a.harvestFromBrainTranscripts(ctx, root, workspaceDir)
 }
 
-func (a *AntigravityHarvester) harvestFromDB(database, root, workspaceDir string) (*SessionState, error) {
+func (a *AntigravityHarvester) harvestFromDB(ctx context.Context, database, root, workspaceDir string) (*SessionState, error) {
 	db, err := openSessionDB(database)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT conversation_id, workspace_uris FROM conversation_summaries
+	rows, err := db.QueryContext(ctx, `SELECT conversation_id, workspace_uris FROM conversation_summaries
   ORDER BY last_modified_time DESC, conversation_id DESC`)
 	if err != nil {
 		return nil, err
@@ -72,7 +73,7 @@ func (a *AntigravityHarvester) harvestFromDB(database, root, workspaceDir string
 			continue
 		}
 		transcript := filepath.Join(root, "brain", id, ".system_generated", "logs", "transcript.jsonl")
-		state, err := readAntigravity(transcript, workspaceDir)
+		state, err := readAntigravity(ctx, transcript, workspaceDir)
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -84,7 +85,7 @@ func (a *AntigravityHarvester) harvestFromDB(database, root, workspaceDir string
 	return nil, fmt.Errorf("no transcript with matching workspace metadata")
 }
 
-func (a *AntigravityHarvester) harvestFromBrainTranscripts(root, workspaceDir string) (*SessionState, error) {
+func (a *AntigravityHarvester) harvestFromBrainTranscripts(ctx context.Context, root, workspaceDir string) (*SessionState, error) {
 	brainPath := filepath.Join(root, "brain")
 	entries, err := os.ReadDir(brainPath)
 	if err != nil {
@@ -115,15 +116,18 @@ func (a *AntigravityHarvester) harvestFromBrainTranscripts(root, workspaceDir st
 
 	limit := min(len(dirs), 10)
 	for _, d := range dirs[:limit] {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		transcript := filepath.Join(brainPath, d.name, ".system_generated", "logs", "transcript.jsonl")
-		if transcriptTouchesWorkspace(transcript, workspaceDir) {
-			return readAntigravity(transcript, workspaceDir)
+		if transcriptTouchesWorkspace(ctx, transcript, workspaceDir) {
+			return readAntigravity(ctx, transcript, workspaceDir)
 		}
 	}
 	return nil, fmt.Errorf("no transcript with matching workspace metadata")
 }
 
-func transcriptTouchesWorkspace(transcriptPath, workspaceDir string) bool {
+func transcriptTouchesWorkspace(ctx context.Context, transcriptPath, workspaceDir string) bool {
 	workspaceDir = filepath.Clean(workspaceDir)
 	slashPath := filepath.ToSlash(workspaceDir)
 	lowerWorkspace := strings.ToLower(workspaceDir)
@@ -137,7 +141,7 @@ func transcriptTouchesWorkspace(transcriptPath, workspaceDir string) bool {
 
 	var matched bool
 	linesScanned := 0
-	_ = readJSONLines(transcriptPath, func(line []byte) bool {
+	_ = readJSONLines(ctx, transcriptPath, func(line []byte) bool {
 		linesScanned++
 		if linesScanned > 200 {
 			return false
@@ -170,10 +174,10 @@ func matchesWorkspaceURI(raw, workspaceDir string) bool {
 	return false
 }
 
-func readAntigravity(path, workspaceDir string) (*SessionState, error) {
+func readAntigravity(ctx context.Context, path, workspaceDir string) (*SessionState, error) {
 	state := &SessionState{SourceHarness: "antigravity", WorkspaceDir: workspaceDir}
 	var lastUserPrompt string
-	err := readJSONLines(path, func(line []byte) bool {
+	err := readJSONLines(ctx, path, func(line []byte) bool {
 		var entry TranscriptLine
 		if json.Unmarshal(line, &entry) != nil {
 			return true
