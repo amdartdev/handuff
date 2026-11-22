@@ -383,23 +383,7 @@ func (app *trayApp) refreshAgent() {
 }
 
 func (app *trayApp) resolveTarget() string {
-	if app.target != "" {
-		return app.target
-	}
-	status := app.status.Load()
-	if status != nil && status.ActiveSession != nil {
-		switch strings.ToLower(status.ActiveSession.Harness) {
-		case "codex":
-			return "antigravity"
-		case "antigravity":
-			return "codex"
-		case "claude":
-			return "cursor"
-		case "cursor":
-			return "claude"
-		}
-	}
-	return "codex"
+	return resolveTrayTarget(app.target, app.status.Load())
 }
 
 func (app *trayApp) copyHandoff() {

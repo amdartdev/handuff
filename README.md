@@ -42,6 +42,15 @@ $ handuff --out .handuff.md
 
 On Windows, run `handuff tray` (or `handuff tray [workspace]`) from the command line whenever you want the tray companion running. You don't need to specify a target agent; Handuff acts as an ambient monitor tracking active AI sessions, token burn, and quota limits in real time. If you do decide to copy a handoff brief, it intelligently defaults the target to your alternate agent (or you can override it with `handuff --target cursor tray`). Open the hidden-icons area if the icon is tucked away. Choose **Exit** from the menu to stop the companion.
 
+On macOS, build from the repository with Go and Apple's Command Line Tools, then launch from a signed-in desktop session:
+
+```sh
+CGO_ENABLED=1 go build -o ./handuff ./cmd/handuff
+./handuff tray
+```
+
+Open **Handuff** in the menu bar to see the active agent and recorded quota, copy a brief, or choose **Quit Handuff**. To watch a different project, run `./handuff tray /path/to/workspace`. Use `./handuff --target cursor tray` to choose the receiving agent.
+
 `handuff status`, `handuff status --json`, and the Windows tray menu show the latest quota windows recorded by the active agent. Frontends can read the same `usage_limits` array through the Go service or the daemon's `GET /api/status?dir=<workspacePath>`. Each window includes the used percentage, observation time, and reset time when provided. The tray automatically stays updated in the background without requiring manual clicks.
 
 Quota observations currently come from the matching Codex session's local rollout. The array is empty when the selected session has no quota sample, including Claude Code, Cursor, and Antigravity sessions. The observations update as Codex records new samples.
@@ -84,5 +93,5 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
   - [x] Claude Code session transcript parser.
   - [x] Cursor session parser.
   - [x] Windows system tray companion.
-  - [ ] macOS menu-bar companion.
+  - [x] macOS menu-bar companion implementation. Interactive validation on macOS is pending.
   - Predictive rate-limit alerts.
