@@ -25,6 +25,14 @@ type DefaultService struct {
 	harvesters []harvester.Harvester
 	subMu      sync.RWMutex
 	subs       map[string][]chan Event
+	stateMu    sync.Mutex
+	states     map[string]*workspaceState
+}
+
+type workspaceState struct {
+	lastHarness   string
+	lastTokens    int
+	warnedBuckets map[string]RateLimitAlertSeverity
 }
 
 // NewService initializes a new instance of the core Handuff service.
@@ -36,7 +44,8 @@ func NewService() *DefaultService {
 			harvester.ClaudeHarvester{},
 			harvester.CursorHarvester{},
 		},
-		subs: make(map[string][]chan Event),
+		subs:   make(map[string][]chan Event),
+		states: make(map[string]*workspaceState),
 	}
 }
 
@@ -68,6 +77,8 @@ func (s *DefaultService) GetStatus(ctx context.Context, workspaceDir string) (*S
 	if state.LastUserRequest != "" {
 		status.NextAction = "Continue working on: " + state.LastUserRequest
 	}
+
+	s.checkPredictiveAlerts(workspaceDir, status)
 
 	return status, nil
 }
@@ -104,7 +115,7 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 
 // Subscribe returns an event channel for reactive UIs (SSE, WebSockets, or TUI tickers).
 func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-chan Event, error) {
-	ch := make(chan Event, 10)
+	ch := make(chan Event, 20)
 	s.subMu.Lock()
 	s.subs[workspaceDir] = append(s.subs[workspaceDir], ch)
 	s.subMu.Unlock()
@@ -118,7 +129,141 @@ func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-
 		}
 	}()
 
+	// Cleanup channel on context cancellation
+	go func() {
+		<-ctx.Done()
+		s.subMu.Lock()
+		defer s.subMu.Unlock()
+		curr := s.subs[workspaceDir]
+		for i, c := range curr {
+			if c == ch {
+				s.subs[workspaceDir] = append(curr[:i], curr[i+1:]...)
+				break
+			}
+		}
+	}()
+
 	return ch, nil
+}
+
+// Publish broadcasts an event to all active subscribers for the given workspace.
+func (s *DefaultService) Publish(workspaceDir string, ev Event) {
+	s.subMu.RLock()
+	chans := append([]chan Event(nil), s.subs[workspaceDir]...)
+	s.subMu.RUnlock()
+
+	for _, ch := range chans {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (s *DefaultService) checkPredictiveAlerts(workspaceDir string, status *SessionStatus) {
+	now := time.Now()
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+
+	ws, ok := s.states[workspaceDir]
+	if !ok {
+		ws = &workspaceState{warnedBuckets: make(map[string]RateLimitAlertSeverity)}
+		s.states[workspaceDir] = ws
+	}
+
+	harness := ""
+	tokens := 0
+	cost := 0.0
+	if status.ActiveSession != nil {
+		harness = status.ActiveSession.Harness
+		tokens = status.ActiveSession.TokenBurn
+		cost = status.ActiveSession.CostEstUSD
+	}
+
+	// 1. Check for token burn spike (delta >= 50,000 tokens)
+	if ws.lastTokens > 0 && tokens > ws.lastTokens {
+		delta := tokens - ws.lastTokens
+		if delta >= 50000 {
+			displayHarness := harness
+			if len(displayHarness) > 0 {
+				displayHarness = strings.ToUpper(displayHarness[:1]) + displayHarness[1:]
+			}
+			msg := fmt.Sprintf("%s burned %d tokens rapidly (total: %d, ~$%.3f)", displayHarness, delta, tokens, cost)
+			s.Publish(workspaceDir, Event{
+				Type:      EventTokenBurnSpike,
+				Timestamp: now,
+				Payload: TokenBurnSpikePayload{
+					Harness:     harness,
+					Workspace:   workspaceDir,
+					DeltaTokens: delta,
+					TotalTokens: tokens,
+					CostEstUSD:  cost,
+					Message:     msg,
+				},
+			})
+		}
+	}
+	ws.lastTokens = tokens
+
+	// 2. Check for AI takeover / session update
+	if ws.lastHarness != "" && harness != "" && harness != ws.lastHarness {
+		s.Publish(workspaceDir, Event{
+			Type:      EventSessionUpdated,
+			Timestamp: now,
+			Payload: map[string]string{
+				"previous_harness": ws.lastHarness,
+				"active_harness":   harness,
+				"workspace":        workspaceDir,
+			},
+		})
+	}
+	if harness != "" {
+		ws.lastHarness = harness
+	}
+
+	// 3. Check for predictive rate-limit alerts (>=80% warning, >=90% critical)
+	for _, limit := range status.UsageLimits {
+		if !limit.ResetsAt.IsZero() && now.After(limit.ResetsAt) {
+			delete(ws.warnedBuckets, limit.Bucket)
+			continue
+		}
+		prevSeverity := ws.warnedBuckets[limit.Bucket]
+		if limit.UsedPercent >= 90.0 {
+			if prevSeverity != SeverityCritical {
+				ws.warnedBuckets[limit.Bucket] = SeverityCritical
+				msg := fmt.Sprintf("CRITICAL: %s %s quota is at %.1f%% used. Rate limit approaching!", harness, limit.Window, limit.UsedPercent)
+				s.Publish(workspaceDir, Event{
+					Type:      EventRateLimitApproaching,
+					Timestamp: now,
+					Payload: RateLimitAlertPayload{
+						Harness:    harness,
+						Workspace:  workspaceDir,
+						UsageLimit: limit,
+						Severity:   SeverityCritical,
+						Message:    msg,
+					},
+				})
+			}
+		} else if limit.UsedPercent >= 80.0 {
+			if prevSeverity == "" {
+				ws.warnedBuckets[limit.Bucket] = SeverityWarning
+				msg := fmt.Sprintf("WARNING: %s %s quota is at %.1f%% used.", harness, limit.Window, limit.UsedPercent)
+				s.Publish(workspaceDir, Event{
+					Type:      EventRateLimitApproaching,
+					Timestamp: now,
+					Payload: RateLimitAlertPayload{
+						Harness:    harness,
+						Workspace:  workspaceDir,
+						UsageLimit: limit,
+						Severity:   SeverityWarning,
+						Message:    msg,
+					},
+				})
+			}
+		} else {
+			delete(ws.warnedBuckets, limit.Bucket)
+		}
+	}
 }
 
 func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string, includeDiff bool) (*harvester.SessionState, string, error) {

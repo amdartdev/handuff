@@ -205,6 +205,11 @@ func usageLimitLines(limits []handuff.UsageLimit, now time.Time) []string {
 				line += " · reset passed, awaiting fresh sample"
 			}
 		}
+		if limit.IsCritical() {
+			line += " · 🚨 CRITICAL (approaching limit)"
+		} else if limit.IsApproaching() {
+			line += " · ⚠️ WARNING (approaching limit)"
+		}
 		lines = append(lines, line)
 	}
 	return lines

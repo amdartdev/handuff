@@ -37,6 +37,7 @@ const (
 	nifShowTip        = 0x80
 	notifyIconVersion = 4
 	niifInfo          = 1
+	niifWarning       = 2
 	niifError         = 3
 	mfGrayed          = 1
 	mfSeparator       = 0x800
@@ -114,13 +115,14 @@ type trayApp struct {
 	refreshing, copying          atomic.Bool
 	status                       atomic.Pointer[handuff.SessionStatus]
 	cancelWatcher                context.CancelFunc
+	warnedLimits                 map[string]float64
 }
 
 func runTray(service handuff.Service, workspace, target string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	app := &trayApp{service: service, workspace: workspace, target: target}
+	app := &trayApp{service: service, workspace: workspace, target: target, warnedLimits: make(map[string]float64)}
 	instance, _, err := getModuleHandle.Call(0)
 	if instance == 0 {
 		return fmt.Errorf("get application module: %w", err)
@@ -200,7 +202,13 @@ func (app *trayApp) updateTooltip(status *handuff.SessionStatus) {
 	if status != nil && status.ActiveSession != nil && status.ActiveSession.Harness != "" {
 		harness := status.ActiveSession.Harness
 		if len(status.UsageLimits) > 0 {
-			tip = fmt.Sprintf("Handuff · %s: %.1f%% used · %s", harness, status.UsageLimits[0].UsedPercent, filepath.Base(app.workspace))
+			warn := ""
+			if status.UsageLimits[0].IsCritical() {
+				warn = " 🚨"
+			} else if status.UsageLimits[0].IsApproaching() {
+				warn = " ⚠️"
+			}
+			tip = fmt.Sprintf("Handuff · %s: %.1f%% used%s · %s", harness, status.UsageLimits[0].UsedPercent, warn, filepath.Base(app.workspace))
 		} else if status.ActiveSession.TokenBurn > 0 {
 			tip = fmt.Sprintf("Handuff · %s (%d tokens) · %s", harness, status.ActiveSession.TokenBurn, filepath.Base(app.workspace))
 		} else {
@@ -224,6 +232,35 @@ func (app *trayApp) notifyTakeover(harness string, status *handuff.SessionStatus
 		detail = fmt.Sprintf("%s active: %.1f%% quota used (%s).", displayHarness, status.UsageLimits[0].UsedPercent, status.UsageLimits[0].Window)
 	} else if status.ActiveSession != nil && status.ActiveSession.TokenBurn > 0 {
 		detail = fmt.Sprintf("%s active: %d tokens burned (~$%.3f).", displayHarness, status.ActiveSession.TokenBurn, status.ActiveSession.CostEstUSD)
+	}
+	if len(title) > 63 {
+		title = title[:63]
+	}
+	if len(detail) > 255 {
+		detail = detail[:255]
+	}
+	copy(data.InfoTitle[:len(data.InfoTitle)-1], windows.StringToUTF16(title))
+	copy(data.Info[:len(data.Info)-1], windows.StringToUTF16(detail))
+	app.notify(nimModify, data)
+}
+
+func (app *trayApp) notifyRateLimit(harness string, limit handuff.UsageLimit, severity string) {
+	data := app.iconData()
+	data.Flags = nifInfo
+	if severity == "CRITICAL" {
+		data.InfoFlags = niifError
+	} else {
+		data.InfoFlags = niifWarning
+	}
+	displayHarness := harness
+	if len(displayHarness) > 0 {
+		displayHarness = strings.ToUpper(displayHarness[:1]) + displayHarness[1:]
+	}
+	title := fmt.Sprintf("Handuff: %s Quota %s (%.1f%%)", displayHarness, severity, limit.UsedPercent)
+	detail := fmt.Sprintf("%s has used %.1f%% of its %s quota. Consider handing off soon!", displayHarness, limit.UsedPercent, limit.Window)
+	if !limit.ResetsAt.IsZero() && time.Now().Before(limit.ResetsAt) {
+		format := "15:04 MST"
+		detail = fmt.Sprintf("%s has used %.1f%% of its %s quota (resets at %s). Switch agent soon!", displayHarness, limit.UsedPercent, limit.Window, limit.ResetsAt.Local().Format(format))
 	}
 	if len(title) > 63 {
 		title = title[:63]
@@ -267,6 +304,29 @@ func (app *trayApp) startWatcher(ctx context.Context) {
 
 				if initialized && currentHarness != "" && currentHarness != lastHarness {
 					app.notifyTakeover(currentHarness, status)
+				}
+
+				// Check for predictive rate-limit alerts
+				now := time.Now()
+				for _, limit := range status.UsageLimits {
+					if !limit.ResetsAt.IsZero() && now.After(limit.ResetsAt) {
+						delete(app.warnedLimits, limit.Bucket)
+						continue
+					}
+					prev := app.warnedLimits[limit.Bucket]
+					if limit.UsedPercent >= 90.0 {
+						if prev < 90.0 {
+							app.warnedLimits[limit.Bucket] = 90.0
+							app.notifyRateLimit(currentHarness, limit, "CRITICAL")
+						}
+					} else if limit.UsedPercent >= 80.0 {
+						if prev < 80.0 {
+							app.warnedLimits[limit.Bucket] = 80.0
+							app.notifyRateLimit(currentHarness, limit, "WARNING")
+						}
+					} else {
+						delete(app.warnedLimits, limit.Bucket)
+					}
 				}
 
 				if currentHarness != "" {

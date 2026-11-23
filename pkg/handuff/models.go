@@ -68,3 +68,40 @@ type Event struct {
 	Timestamp time.Time `json:"timestamp"`
 	Payload   any       `json:"payload"`
 }
+
+// RateLimitAlertSeverity defines the urgency of a rate-limit alert.
+type RateLimitAlertSeverity string
+
+const (
+	SeverityWarning  RateLimitAlertSeverity = "warning"  // >= 80% used
+	SeverityCritical RateLimitAlertSeverity = "critical" // >= 90% used
+)
+
+// RateLimitAlertPayload contains details for RATE_LIMIT_APPROACHING events.
+type RateLimitAlertPayload struct {
+	Harness    string                 `json:"harness"`
+	Workspace  string                 `json:"workspace"`
+	UsageLimit UsageLimit             `json:"usage_limit"`
+	Severity   RateLimitAlertSeverity `json:"severity"`
+	Message    string                 `json:"message"`
+}
+
+// TokenBurnSpikePayload contains details for TOKEN_BURN_SPIKE events.
+type TokenBurnSpikePayload struct {
+	Harness     string  `json:"harness"`
+	Workspace   string  `json:"workspace"`
+	DeltaTokens int     `json:"delta_tokens"`
+	TotalTokens int     `json:"total_tokens"`
+	CostEstUSD  float64 `json:"cost_est_usd"`
+	Message     string  `json:"message"`
+}
+
+// IsApproaching returns true if usage is >= 80% and the reset window is still in the future.
+func (u UsageLimit) IsApproaching() bool {
+	return u.UsedPercent >= 80.0 && (u.ResetsAt.IsZero() || time.Now().Before(u.ResetsAt))
+}
+
+// IsCritical returns true if usage is >= 90% and the reset window is still in the future.
+func (u UsageLimit) IsCritical() bool {
+	return u.UsedPercent >= 90.0 && (u.ResetsAt.IsZero() || time.Now().Before(u.ResetsAt))
+}

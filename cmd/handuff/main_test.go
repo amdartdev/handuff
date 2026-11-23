@@ -363,3 +363,79 @@ func TestBrainTranscriptFallback(t *testing.T) {
 		t.Fatalf("expected active harness 'antigravity' from subdir, got: %v", subStatus.ActiveSession)
 	}
 }
+
+func TestUsageLimitAlertLines(t *testing.T) {
+	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	future := now.Add(2 * time.Hour)
+
+	limits := []handuff.UsageLimit{
+		{
+			Bucket:      "primary",
+			Window:      "5h",
+			UsedPercent: 82.5,
+			ObservedAt:  now,
+			ResetsAt:    future,
+		},
+		{
+			Bucket:      "secondary",
+			Window:      "1d",
+			UsedPercent: 93.1,
+			ObservedAt:  now,
+			ResetsAt:    future,
+		},
+	}
+
+	lines := usageLimitLines(limits, now)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d", len(lines))
+	}
+	if !strings.Contains(lines[0], "WARNING (approaching limit)") {
+		t.Errorf("expected line 0 to have WARNING, got: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], "CRITICAL (approaching limit)") {
+		t.Errorf("expected line 1 to have CRITICAL, got: %s", lines[1])
+	}
+}
+
+func TestPredictiveEventsSubscription(t *testing.T) {
+	svc := handuff.NewService()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ws := t.TempDir()
+	events, err := svc.Subscribe(ctx, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Read initial welcome event
+	select {
+	case ev := <-events:
+		if ev.Type != handuff.EventSessionUpdated {
+			t.Errorf("expected EventSessionUpdated, got %s", ev.Type)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for welcome event")
+	}
+
+	// Publish test rate limit alert
+	svc.Publish(ws, handuff.Event{
+		Type:      handuff.EventRateLimitApproaching,
+		Timestamp: time.Now(),
+		Payload: handuff.RateLimitAlertPayload{
+			Harness:   "codex",
+			Workspace: ws,
+			Severity:  handuff.SeverityWarning,
+			Message:   "Test warning",
+		},
+	})
+
+	select {
+	case ev := <-events:
+		if ev.Type != handuff.EventRateLimitApproaching {
+			t.Errorf("expected EventRateLimitApproaching, got %s", ev.Type)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for rate limit event")
+	}
+}

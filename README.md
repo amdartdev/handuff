@@ -95,4 +95,4 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
   - [x] Windows system tray companion.
   - [x] macOS menu-bar companion implementation.
   - [ ] When a Mac is available, build with cgo enabled and test the menu-bar companion. Confirm that the menu shows the active agent and available quota, that a copied brief pastes correctly, and that **Quit Handuff** removes the menu item.
-  - Predictive rate-limit alerts.
+  - [x] Predictive rate-limit alerts (native tray notifications + SSE events).
