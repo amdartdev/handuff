@@ -302,7 +302,7 @@ func (s *DefaultService) publishStatusChanges(workspaceDir string, ws *workspace
 			}
 			msg := fmt.Sprintf("%s used %d more tokens (total: %d)", displayHarness, delta, tokens)
 			if cost > 0 {
-				msg += fmt.Sprintf(", estimated cost ~$%.3f", cost)
+				msg += fmt.Sprintf(", blended cost illustration ~$%.3f", cost)
 			}
 			s.Publish(workspaceDir, Event{
 				Type:      EventTokenBurnSpike,

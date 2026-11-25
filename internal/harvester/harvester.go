@@ -36,10 +36,11 @@ type SessionState struct {
 	GitCommit   string
 
 	// Metrics
-	TokensBurned  int `json:"tokens_burned,omitempty"`
-	TokensKnown   bool
-	EstimatedCost float64      `json:"estimated_cost,omitempty"`
-	UsageLimits   []UsageLimit `json:"usage_limits,omitempty"`
+	TokensBurned    int `json:"tokens_burned,omitempty"`
+	TokensKnown     bool
+	TokenObservedAt time.Time
+	EstimatedCost   float64      `json:"estimated_cost,omitempty"`
+	UsageLimits     []UsageLimit `json:"usage_limits,omitempty"`
 }
 
 type UsageLimit struct {

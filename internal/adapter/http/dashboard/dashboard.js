@@ -303,3 +303,74 @@ byID("copy").addEventListener("click", async () => {
     note.textContent = "Brief selected. Use your keyboard shortcut to copy it.";
   }
 });
+
+const historyAgent = byID("history-agent");
+const historyMore = byID("history-more");
+let historyPage = null;
+let loadingHistory = false;
+
+async function loadHistory(older = false) {
+  if (loadingHistory || (older && !historyPage?.next_before_id)) return;
+  loadingHistory = true;
+  const refresh = byID("history-refresh");
+  refresh.disabled = historyMore.disabled = historyAgent.disabled = true;
+  const info = byID("history-info");
+  const coverage = byID("history-coverage");
+  const list = byID("history-list");
+  try {
+    const query = new URLSearchParams({ agent: historyAgent.value });
+    if (older) {
+      query.set("from", historyPage.from);
+      query.set("to", historyPage.to);
+      query.set("before_id", historyPage.next_before_id);
+    }
+    historyPage = await request("/api/usage/history?" + query);
+    if (!older) list.replaceChildren();
+    coverage.textContent = (historyPage.recording ? "Recording enabled." : "Recording paused. Start with handuff serve --record-usage to collect new readings.") +
+      (historyPage.started_at ? " Collection began " + showDate(historyPage.started_at) + "." : "") +
+      (historyPage.last_success_at ? " Last successful scan " + showDate(historyPage.last_success_at) + "." : "");
+    const money = (value) => value == null ? "Unavailable" : "$" + value.toFixed(3) + " USD";
+    byID("history-estimate").textContent = money(historyPage.api_equivalent_estimated_usd);
+    byID("history-charges").textContent = money(historyPage.actual_charges_usd);
+    info.textContent = historyPage.observations.length
+      ? "Last seven days. Token counts are cumulative per session. Missing metrics have no reading."
+      : "No readings in this range. Missing metrics have no reading.";
+    for (const reading of historyPage.observations) {
+      const item = document.createElement("li");
+      const detail = document.createElement("div");
+      const title = document.createElement("strong");
+      const agent = agentNames[reading.harness] ?? reading.harness;
+      const value = reading.kind === "session_tokens"
+        ? numberFormat.format(reading.tokens) + " session tokens" + (reading.baseline ? " · baseline" : "")
+        : reading.quota.bucket + " · " + reading.quota.window + " · " + reading.quota.used_percent.toFixed(1) + "% quota used";
+      title.textContent = agent + " · " + value;
+      const meta = document.createElement("p");
+      meta.className = "muted";
+      meta.textContent = [reading.session_id, reading.source.replaceAll("_", " "), "Collected " + showDate(reading.observed_at),
+        reading.source_at && "Source " + showDate(reading.source_at),
+        reading.quota?.resets_at && "Reset " + showDate(reading.quota.resets_at)].filter(Boolean).join(" · ");
+      detail.append(title, meta);
+      item.append(detail);
+      list.append(item);
+    }
+    historyMore.hidden = !historyPage.next_before_id;
+  } catch (error) {
+    if (!older) {
+      historyPage = null;
+      list.replaceChildren();
+      historyMore.hidden = true;
+      coverage.textContent = "";
+      byID("history-estimate").textContent = "Unavailable";
+      byID("history-charges").textContent = "Unavailable";
+    }
+    info.textContent = "Could not read usage history. " + error.message;
+  } finally {
+    loadingHistory = false;
+    refresh.disabled = historyMore.disabled = historyAgent.disabled = false;
+  }
+}
+
+byID("history-refresh").addEventListener("click", () => loadHistory());
+historyAgent.addEventListener("change", () => loadHistory());
+historyMore.addEventListener("click", () => loadHistory(true));
+loadHistory();

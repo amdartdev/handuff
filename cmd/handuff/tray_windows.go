@@ -230,7 +230,10 @@ func (app *trayApp) notifyTakeover(harness string, status *handuff.SessionStatus
 	if len(status.UsageLimits) > 0 {
 		detail = fmt.Sprintf("%s active: %.1f%% quota used (%s).", displayHarness, status.UsageLimits[0].UsedPercent, status.UsageLimits[0].Window)
 	} else if status.ActiveSession != nil && status.ActiveSession.TokenBurn > 0 {
-		detail = fmt.Sprintf("%s active: %d tokens burned (~$%.3f).", displayHarness, status.ActiveSession.TokenBurn, status.ActiveSession.CostEstUSD)
+		detail = fmt.Sprintf("%s active: %d tokens burned.", displayHarness, status.ActiveSession.TokenBurn)
+		if status.ActiveSession.CostEstUSD > 0 {
+			detail += fmt.Sprintf(" Blended cost illustration: ~$%.3f.", status.ActiveSession.CostEstUSD)
+		}
 	}
 	if len(title) > 63 {
 		title = title[:63]
@@ -397,7 +400,10 @@ func (app *trayApp) showMenu(hwnd, coordinates uintptr) {
 	addTrayItem(handle, mfGrayed, 0, "Active agent: "+active)
 	if status != nil {
 		if status.ActiveSession != nil && status.ActiveSession.TokenBurn > 0 {
-			addTrayItem(handle, mfGrayed, 0, fmt.Sprintf("Tokens: %d (~$%.4f)", status.ActiveSession.TokenBurn, status.ActiveSession.CostEstUSD))
+			addTrayItem(handle, mfGrayed, 0, fmt.Sprintf("Tokens: %d", status.ActiveSession.TokenBurn))
+			if status.ActiveSession.CostEstUSD > 0 {
+				addTrayItem(handle, mfGrayed, 0, fmt.Sprintf("Blended cost illustration: ~$%.4f", status.ActiveSession.CostEstUSD))
+			}
 		}
 		for _, line := range usageLimitLines(status.UsageLimits, time.Now()) {
 			addTrayItem(handle, mfGrayed, 0, line)

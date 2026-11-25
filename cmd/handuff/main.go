@@ -24,8 +24,14 @@ func main() {
 	jsonFlag := cli.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
 	outFlag := cli.String("out", "", "Write handoff brief to file instead of clipboard")
 	portFlag := cli.Int("port", 4321, "Port for daemon mode ('handuff serve')")
+	recordUsage := cli.Bool("record-usage", false, "Record local usage history while the daemon runs")
+	agent := cli.String("agent", "", "Filter usage history by agent ID")
+	from := cli.String("from", "", "Usage history start (RFC3339, inclusive)")
+	to := cli.String("to", "", "Usage history end (RFC3339, exclusive)")
+	limit := cli.Int("limit", 0, "Maximum usage observations per page (default 200)")
+	beforeID := cli.Int64("before-id", 0, "Usage history cursor from next_before_id")
 	cli.Usage = func() {
-		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|serve|tray]")
+		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|serve|tray|usage]")
 		cli.PrintDefaults()
 	}
 	_ = cli.Parse(os.Args[1:])
@@ -54,7 +60,8 @@ func main() {
 	}
 	allowed := map[string][]string{
 		"": {"target", "workflow", "print", "p", "json", "out"}, "workspace": {"json"}, "status": {"json"},
-		"serve": {"port"}, "tray": {"target"},
+		"serve": {"port", "record-usage"}, "tray": {"target"},
+		"usage": {"agent", "from", "to", "limit", "before-id", "json"},
 	}
 	flags, known := allowed[command]
 	if !known {
@@ -92,8 +99,30 @@ func main() {
 
 		case "serve":
 			server := httpadapter.NewServer(svc, *portFlag)
+			if *recordUsage {
+				server.EnableUsageRecording()
+			}
 			if err := server.Start(); err != nil {
 				fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+
+		case "usage":
+			query, err := handuff.ParseUsageQuery(*agent, *from, *to, *limit, *beforeID, time.Now())
+			if err != nil {
+				usageError(err.Error())
+			}
+			store, err := handuff.LocalUsageStore()
+			if err == nil {
+				var history *handuff.UsageHistory
+				history, err = store.History(context.Background(), cwd, query)
+				if err == nil {
+					err = json.NewEncoder(os.Stdout).Encode(history)
+				}
+			}
+			if err != nil {
+				_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
 				os.Exit(1)
 			}
 			return
@@ -181,7 +210,7 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, workflow handuff.H
 	fmt.Printf("• Source: %s\n", res.SourceHarness)
 	fmt.Printf("• Estimated brief tokens: %d\n", res.TokenEstimate)
 	if res.Session.CostEstUSD > 0 {
-		fmt.Printf("• Total session tokens: %d (~$%.3f)\n", res.Session.TokenBurn, res.Session.CostEstUSD)
+		fmt.Printf("• Total session tokens: %d (~$%.3f at a fixed blended rate)\n", res.Session.TokenBurn, res.Session.CostEstUSD)
 	} else if res.Session.TokenBurnKnown {
 		fmt.Printf("• Total session tokens: %d\n", res.Session.TokenBurn)
 	} else {
@@ -219,7 +248,7 @@ func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
 			fmt.Printf("• Tokens Burned: %d\n", status.ActiveSession.TokenBurn)
 		}
 		if status.ActiveSession.CostEstUSD > 0 {
-			fmt.Printf("• Estimated Cost: $%.4f\n", status.ActiveSession.CostEstUSD)
+			fmt.Printf("• Blended cost illustration: ~$%.4f\n", status.ActiveSession.CostEstUSD)
 		}
 	} else {
 		fmt.Println("• No matching agent session")

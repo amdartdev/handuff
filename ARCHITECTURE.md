@@ -64,6 +64,15 @@ Any web-based UI (React, Svelte, Vue, Electron, or Tauri) connects to Handuff ru
 
 The workspace defaults to the daemon's working directory. HTTP access is loopback-only, and browser requests must use the same origin as the daemon. API errors use an `error` string in a JSON object.
 
+### Usage history for custom frontends
+
+`GET /api/usage/history` and `handuff usage --json` share a response schema. The daemon scopes history to its startup directory, and the CLI uses its working directory. Launch with `handuff serve --record-usage` to record locally without a browser. A first scan starts immediately, with subsequent scans about every 15 seconds. Read-only queries leave the local store untouched. The database is `handuff/usage.sqlite` under the user configuration directory.
+
+- Filters are `agent`, `from` (inclusive), `to` (exclusive), and `limit` (default 200, maximum 1000). Dates use RFC3339 and default to the seven days ending at the request time. Pass the response's `from`, `to`, and `next_before_id` as the same bounds and `before_id` to retrieve older rows. CLI flags use the same names with `--before-id` for the cursor.
+- The response contains `workspace`, `from`, `to`, `started_at`, `last_success_at`, and `observations` in reverse collection order. `recording` describes whether the responding daemon was launched with recording enabled. The standalone CLI reports false and can read an active daemon's recent observations.
+- Each observation includes `harness`, `session_id`, `kind`, `source`, and `observed_at` (the local collection time). `source_at` is the source observation time when available. A `session_tokens` sample has cumulative `tokens`, including observed zero, and may have `baseline: true` for the first reading or a counter decrease. A `quota` sample contains the observed window and reset information in `quota`.
+- Consumers should display missing readings as unavailable. Both `api_equivalent_estimated_usd` and `actual_charges_usd` are null in this version. Existing `cost_est_usd` values in session status are legacy blended illustrations. History reports local observations from collection onward.
+
 Each entry in `agents` has a `harness` ID, a `result` of `matched`, `no_session`, or `scan_unavailable`, an `active` boolean, and a `usage_limits` array. Matched sessions include `last_active` when known. An empty quota array means no observation, and a recorded `used_percent` of zero is a valid reading. Use `resets_at` when present to display expiry. A valid workspace with zero matches returns HTTP 200 with `active_session` omitted. A partial scan includes successful matches and flags unchecked or failed agents. The top-level quota remains scoped to the active session.
 
 A native frontend can launch `handuff serve --port 0` in its selected workspace and use the loopback address printed at startup. Fetch status on connection and after session events, and poll if the UI needs to pick up activity changes for non-active agents. Browser frontends need to share the daemon origin or use a native bridge that calls the loopback API.

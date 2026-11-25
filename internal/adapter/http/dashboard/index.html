@@ -34,7 +34,7 @@
           <h2 id="usage-title">Session usage</h2>
           <dl class="facts usage">
             <div><dt>Session tokens</dt><dd id="tokens">—</dd></div>
-            <div><dt>Estimated cost</dt><dd id="cost">—</dd></div>
+            <div><dt>Blended cost illustration</dt><dd id="cost">—</dd></div>
           </dl>
         </section>
       </div>
@@ -81,6 +81,26 @@
       <h2 id="checkpoints-title">Saved checkpoints</h2>
       <p id="checkpoint-note" class="feedback" role="status"></p>
       <ul id="checkpoint-list" class="checkpoint-list"></ul>
+    </section>
+    <section class="card checkpoints" aria-labelledby="history-title">
+      <div class="preview-heading history-heading">
+        <h2 id="history-title">Usage history</h2>
+        <button id="history-refresh" class="secondary" type="button">Refresh history</button>
+      </div>
+      <label for="history-agent">Agent</label>
+      <select id="history-agent">
+        <option value="">All agents</option>
+        <option value="antigravity">Antigravity</option><option value="codex">Codex</option>
+        <option value="claude">Claude Code</option><option value="cursor">Cursor</option>
+      </select>
+      <p id="history-coverage" class="feedback" role="status">Loading history…</p>
+      <dl class="facts">
+        <div><dt>API-equivalent estimate</dt><dd id="history-estimate">—</dd></div>
+        <div><dt>Actual charges</dt><dd id="history-charges">—</dd></div>
+      </dl>
+      <p id="history-info" class="feedback" role="status"></p>
+      <ul id="history-list" class="checkpoint-list"></ul>
+      <button id="history-more" class="secondary" type="button" hidden>Load older readings</button>
     </section>
   </main>
 </body>

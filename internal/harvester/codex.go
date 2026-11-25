@@ -139,6 +139,7 @@ func (CodexHarvester) Harvest(ctx context.Context, workspaceDir string) (*Sessio
 			if tokens := payload.Info.TotalUsage.Tokens; tokens != nil && *tokens >= 0 {
 				state.TokensBurned = *tokens
 				state.TokensKnown = true
+				state.TokenObservedAt, _ = time.Parse(time.RFC3339Nano, record.Timestamp)
 			}
 			snapshot := payload.RateLimits
 			observedAt, _ := time.Parse(time.RFC3339Nano, record.Timestamp)

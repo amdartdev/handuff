@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,11 +25,17 @@ type Server struct {
 	svc           handuff.Service
 	port          int
 	checkpointDir string
+	usageStore    *handuff.UsageStore
+	recordUsage   bool
+	usageStoreErr error
 }
 
 func NewServer(svc handuff.Service, port int) *Server {
-	return &Server{svc: svc, port: port}
+	store, err := handuff.LocalUsageStore()
+	return &Server{svc: svc, port: port, usageStore: store, usageStoreErr: err}
 }
+
+func (s *Server) EnableUsageRecording() { s.recordUsage = true }
 
 func (s *Server) Start() error {
 	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", s.port))
@@ -35,6 +43,34 @@ func (s *Server) Start() error {
 		return err
 	}
 	fmt.Printf("🚀 Handuff daemon listening on http://%s/\n", listener.Addr())
+	if s.recordUsage {
+		recorder, ok := s.svc.(interface {
+			RecordUsage(context.Context, *handuff.UsageStore, string) error
+		})
+		dir, dirErr := os.Getwd()
+		if s.usageStoreErr != nil || dirErr != nil || !ok {
+			fmt.Fprintln(os.Stderr, "Usage recording unavailable")
+		} else {
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			defer func() { cancel(); <-done }()
+			go func() {
+				defer close(done)
+				ticker := time.NewTicker(15 * time.Second)
+				defer ticker.Stop()
+				for {
+					if err := recorder.RecordUsage(ctx, s.usageStore, dir); err != nil && ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "Could not record usage:", err)
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+				}
+			}()
+		}
+	}
 	server := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second}
 	return server.Serve(listener)
 }
@@ -69,6 +105,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/events", endpoint(http.MethodGet, s.handleSSE))
 	mux.HandleFunc("/api/checkpoints", s.handleCheckpoints)
 	mux.HandleFunc("/api/checkpoints/{id}", endpoint(http.MethodGet, s.openCheckpoint))
+	mux.HandleFunc("/api/usage/history", endpoint(http.MethodGet, s.handleUsageHistory))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
@@ -87,6 +124,37 @@ func (s *Server) handler() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) handleUsageHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	params := r.URL.Query()
+	limit, limitErr := strconv.Atoi(params.Get("limit"))
+	cursor, cursorErr := strconv.ParseInt(params.Get("before_id"), 10, 64)
+	if params.Has("limit") && limitErr != nil || params.Has("before_id") && cursorErr != nil {
+		writeError(w, http.StatusBadRequest, "limit and before_id must be integers")
+		return
+	}
+	query, err := handuff.ParseUsageQuery(params.Get("agent"), params.Get("from"), params.Get("to"), limit, cursor, time.Now())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dir, ok := workspace(w, "")
+	if !ok {
+		return
+	}
+	if s.usageStoreErr != nil {
+		writeError(w, http.StatusInternalServerError, "could not locate local usage history")
+		return
+	}
+	history, err := s.usageStore.History(r.Context(), dir, query)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read local usage history")
+		return
+	}
+	history.Recording = s.recordUsage
+	writeJSON(w, http.StatusOK, history)
 }
 
 func endpoint(method string, next http.HandlerFunc) http.HandlerFunc {
