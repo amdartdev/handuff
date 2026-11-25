@@ -115,14 +115,13 @@ type trayApp struct {
 	refreshing, copying          atomic.Bool
 	status                       atomic.Pointer[handuff.SessionStatus]
 	cancelWatcher                context.CancelFunc
-	warnedLimits                 map[string]float64
 }
 
 func runTray(service handuff.Service, workspace, target string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	app := &trayApp{service: service, workspace: workspace, target: target, warnedLimits: make(map[string]float64)}
+	app := &trayApp{service: service, workspace: workspace, target: target}
 	instance, _, err := getModuleHandle.Call(0)
 	if instance == 0 {
 		return fmt.Errorf("get application module: %w", err)
@@ -279,6 +278,11 @@ func (app *trayApp) startWatcher(ctx context.Context) {
 		defer timer.Stop()
 		var lastHarness string
 		var initialized bool
+		type warning struct {
+			threshold float64
+			reset     time.Time
+		}
+		warnedLimits := make(map[[2]string]warning)
 
 		for {
 			select {
@@ -306,26 +310,30 @@ func (app *trayApp) startWatcher(ctx context.Context) {
 					app.notifyTakeover(currentHarness, status)
 				}
 
-				// Check for predictive rate-limit alerts
+				// Each provider window has its own threshold and reset.
 				now := time.Now()
 				for _, limit := range status.UsageLimits {
-					if !limit.ResetsAt.IsZero() && now.After(limit.ResetsAt) {
-						delete(app.warnedLimits, limit.Bucket)
+					key := [2]string{limit.Bucket, limit.Window}
+					if !limit.ResetsAt.IsZero() && !now.Before(limit.ResetsAt) {
+						delete(warnedLimits, key)
 						continue
 					}
-					prev := app.warnedLimits[limit.Bucket]
+					prev := warnedLimits[key]
+					if !prev.reset.Equal(limit.ResetsAt) {
+						prev.threshold = 0
+					}
 					if limit.UsedPercent >= 90.0 {
-						if prev < 90.0 {
-							app.warnedLimits[limit.Bucket] = 90.0
+						if prev.threshold < 90.0 {
+							warnedLimits[key] = warning{90, limit.ResetsAt}
 							app.notifyRateLimit(currentHarness, limit, "CRITICAL")
 						}
 					} else if limit.UsedPercent >= 80.0 {
-						if prev < 80.0 {
-							app.warnedLimits[limit.Bucket] = 80.0
+						if prev.threshold < 80.0 {
+							warnedLimits[key] = warning{80, limit.ResetsAt}
 							app.notifyRateLimit(currentHarness, limit, "WARNING")
 						}
 					} else {
-						delete(app.warnedLimits, limit.Bucket)
+						delete(warnedLimits, key)
 					}
 				}
 

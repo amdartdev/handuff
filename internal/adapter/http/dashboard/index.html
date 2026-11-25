@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Handuff · Workspace</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="shell bar">
+    <div class="brand"><span class="mark" aria-hidden="true">⇄</span> Handuff</div>
+    <span id="connection" class="connection" data-state="pending" role="status">Connecting</span>
+  </div></header>
+  <main class="shell">
+    <div class="heading">
+      <div><h1>Workspace</h1><p id="workspace" class="path">Resolving workspace…</p></div>
+      <button id="refresh" class="secondary" type="button">Refresh status</button>
+    </div>
+    <p id="status-note" role="status" class="notice" hidden></p>
+    <div class="dashboard">
+      <div class="stack">
+        <section class="card" aria-labelledby="session-title">
+          <h2 id="session-title">Active session</h2>
+          <p id="agent" class="agent">—</p>
+          <dl class="facts">
+            <div><dt>Git branch</dt><dd id="branch">—</dd></div>
+            <div><dt>Last activity</dt><dd id="activity">—</dd></div>
+            <div><dt>Changed files</dt><dd id="files">—</dd></div>
+          </dl>
+        </section>
+        <section class="card" aria-labelledby="usage-title">
+          <h2 id="usage-title">Session usage</h2>
+          <dl class="facts usage">
+            <div><dt>Session tokens</dt><dd id="tokens">—</dd></div>
+            <div><dt>Estimated cost</dt><dd id="cost">—</dd></div>
+          </dl>
+        </section>
+      </div>
+      <section class="card composer" aria-labelledby="handoff-title">
+        <h2 id="handoff-title">Prepare a handoff</h2>
+        <form id="handoff">
+          <label for="target">Receiving agent</label>
+          <select id="target" name="target" disabled>
+            <option value="" selected disabled>Waiting for active session</option>
+            <option value="codex">Codex</option>
+            <option value="claude">Claude Code</option>
+            <option value="cursor">Cursor</option>
+            <option value="antigravity">Antigravity</option>
+          </select>
+          <label for="workflow">Workflow</label>
+          <select id="workflow" name="workflow">
+            <option value="general">General handoff</option>
+            <option value="continue">Continue implementation</option>
+            <option value="review">Review changes</option>
+            <option value="investigate">Investigate a failure</option>
+          </select>
+          <label class="check"><input id="diff" type="checkbox" checked> Include Git diff</label>
+          <button id="generate" class="primary" type="submit" disabled>Generate preview</button>
+        </form>
+        <div class="preview-heading">
+          <label for="preview">Brief preview</label>
+          <button id="copy" class="secondary" type="button" disabled>Copy brief</button>
+        </div>
+        <textarea id="preview" readonly spellcheck="false" placeholder="Generate a preview to see the Markdown brief here."></textarea>
+        <p id="handoff-note" class="feedback" role="status"></p>
+        <form id="save-checkpoint" class="checkpoint-form">
+          <label for="checkpoint-name">Checkpoint name</label>
+          <input id="checkpoint-name" type="text" maxlength="100" required autocomplete="off" placeholder="Before the migration">
+          <button id="save-brief" class="secondary" type="submit" disabled>Save checkpoint</button>
+        </form>
+      </section>
+    </div>
+    <section class="card checkpoints" aria-labelledby="agents-title">
+      <h2 id="agents-title">Agents in this workspace</h2>
+      <p id="agent-note" class="feedback">Waiting for workspace status.</p>
+      <ul id="agent-list" class="agent-list"></ul>
+    </section>
+    <section class="card checkpoints" aria-labelledby="checkpoints-title">
+      <h2 id="checkpoints-title">Saved checkpoints</h2>
+      <p id="checkpoint-note" class="feedback" role="status"></p>
+      <ul id="checkpoint-list" class="checkpoint-list"></ul>
+    </section>
+  </main>
+</body>
+</html>

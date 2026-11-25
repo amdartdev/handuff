@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,14 +27,21 @@ type DefaultService struct {
 	harvesters []harvester.Harvester
 	subMu      sync.RWMutex
 	subs       map[string][]chan Event
-	stateMu    sync.Mutex
-	states     map[string]*workspaceState
+	watches    map[string]context.CancelFunc
 }
 
 type workspaceState struct {
-	lastHarness   string
-	lastTokens    int
-	warnedBuckets map[string]RateLimitAlertSeverity
+	lastHarness     string
+	lastSession     string
+	lastActive      time.Time
+	lastTokens      int
+	lastTokensKnown bool
+	warnedBuckets   map[[2]string]quotaWarning
+}
+
+type quotaWarning struct {
+	severity RateLimitAlertSeverity
+	reset    time.Time
 }
 
 // NewService initializes a new instance of the core Handuff service.
@@ -44,92 +53,174 @@ func NewService() *DefaultService {
 			harvester.ClaudeHarvester{},
 			harvester.CursorHarvester{},
 		},
-		subs:   make(map[string][]chan Event),
-		states: make(map[string]*workspaceState),
+		subs:    make(map[string][]chan Event),
+		watches: make(map[string]context.CancelFunc),
 	}
 }
 
 // GetStatus returns the current active session state and working memory.
 func (s *DefaultService) GetStatus(ctx context.Context, workspaceDir string) (*SessionStatus, error) {
-	state, hName, err := s.harvestActive(ctx, workspaceDir, false)
+	workspaceDir, err := filepath.Abs(workspaceDir)
 	if err != nil {
 		return nil, err
 	}
-
+	dirInfo, err := os.Stat(workspaceDir)
+	if err != nil {
+		return nil, err
+	}
+	if !dirInfo.IsDir() {
+		return nil, fmt.Errorf("workspace %q is not a directory", workspaceDir)
+	}
+	scans, state, _ := s.scanAgents(ctx, workspaceDir)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	status := &SessionStatus{
-		ActiveSession: &SessionSummary{
-			SessionID:  state.WorkspaceDir,
-			Harness:    hName,
-			Workspace:  state.WorkspaceDir,
-			LastActive: state.LastUpdated,
-			TokenBurn:  state.TokensBurned,
-			CostEstUSD: state.EstimatedCost,
-		},
-		Goal:        state.Goal,
-		ActiveFiles: state.ActiveFiles,
-		DirtyCount:  len(state.ActiveFiles),
-		LastErrors:  state.LastErrors,
-		UsageLimits: make([]UsageLimit, 0, len(state.UsageLimits)),
+		Workspace:   workspaceDir,
+		Agents:      make([]AgentAvailability, 0, len(scans)),
+		ActiveFiles: []string{},
+		UsageLimits: []UsageLimit{},
 	}
-	for _, limit := range state.UsageLimits {
-		status.UsageLimits = append(status.UsageLimits, UsageLimit(limit))
+	for _, scan := range scans {
+		agent := AgentAvailability{Harness: scan.harness, UsageLimits: []UsageLimit{}}
+		switch {
+		case scan.err == nil && scan.state != nil:
+			agent.Result = AgentMatched
+			agent.LastActive = scan.state.LastUpdated
+			agent.Active = scan.state == state
+			for _, limit := range scan.state.UsageLimits {
+				agent.UsageLimits = append(agent.UsageLimits, UsageLimit(limit))
+			}
+			if agent.Active {
+				status.UsageLimits = agent.UsageLimits
+			}
+		case errors.Is(scan.err, harvester.ErrNoSession):
+			agent.Result = AgentNoSession
+		default:
+			agent.Result = AgentScanUnavailable
+		}
+		status.Agents = append(status.Agents, agent)
 	}
-	if state.LastUserRequest != "" {
-		status.NextAction = "Continue working on: " + state.LastUserRequest
+	git, gitErr := inspectGit(ctx, workspaceDir, false)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	s.checkPredictiveAlerts(workspaceDir, status)
-
+	if git != nil {
+		status.ActiveFiles = append(status.ActiveFiles, git.DirtyFiles...)
+		status.DirtyCount = len(git.DirtyFiles)
+		status.GitBranch = git.Branch
+	}
+	if state != nil {
+		status.ActiveSession = summarizeSession(state)
+		status.Goal = state.Goal
+		status.LastErrors = state.LastErrors
+		if state.LastUserRequest != "" {
+			status.NextAction = "Continue working on: " + state.LastUserRequest
+		}
+	}
+	if errors.Is(gitErr, context.DeadlineExceeded) {
+		status.LastErrors = append(status.LastErrors, gitTimeoutMessage)
+	}
 	return status, nil
+}
+
+func summarizeSession(state *harvester.SessionState) *SessionSummary {
+	return &SessionSummary{
+		SessionID: state.SessionID, Harness: state.SourceHarness, Workspace: state.WorkspaceDir,
+		LastActive: state.LastUpdated, TokenBurn: state.TokensBurned,
+		TokenBurnKnown: state.TokensKnown, CostEstUSD: state.EstimatedCost,
+	}
 }
 
 // GenerateHandoff creates a compressed, structured brief ready for the target agent.
 func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffRequest) (*HandoffResponse, error) {
-	if req.TargetAgent == "" {
-		req.TargetAgent = "codex"
+	if req == nil || req.MaxDiffLines < 0 {
+		return nil, errors.New("expected a handoff request with a non-negative diff line limit")
 	}
-
-	state, hName, err := s.harvestActive(ctx, req.WorkspaceDir, true)
+	workflow := req.Workflow
+	if err := workflow.Validate(); err != nil {
+		return nil, err
+	}
+	if workflow == "" {
+		workflow = WorkflowGeneral
+	}
+	target := req.TargetAgent
+	if target == "" {
+		target = "codex"
+	}
+	dir, err := filepath.Abs(req.WorkspaceDir)
+	if err != nil {
+		return nil, err
+	}
+	state, hName, err := s.harvestActive(ctx, dir, !req.OmitDiff)
 	if err != nil {
 		return nil, err
 	}
 
-	brief := distill.GenerateHandoffBrief(state, req.TargetAgent)
+	if req.MaxDiffLines > 0 {
+		lines := strings.SplitAfter(state.GitDiff, "\n")
+		if len(lines)-1 > req.MaxDiffLines {
+			state.GitDiff = strings.Join(lines[:req.MaxDiffLines], "") + "... [diff truncated by handuff]\n"
+		}
+	}
+	brief := distill.GenerateHandoffBrief(state, target, workflowTask(workflow))
 	tokenEst := len(strings.Fields(brief)) * 4 / 3 // Standard token approximation
 
 	return &HandoffResponse{
+		Workflow:      workflow,
+		CapturedAt:    time.Now().UTC(),
+		GitBranch:     state.GitBranch,
+		GitCommit:     state.GitCommit,
 		BriefMarkdown: brief,
 		TokenEstimate: tokenEst,
 		SourceHarness: hName,
-		TargetAgent:   req.TargetAgent,
-		Session: &SessionSummary{
-			SessionID:  state.WorkspaceDir,
-			Harness:    hName,
-			Workspace:  state.WorkspaceDir,
-			LastActive: state.LastUpdated,
-			TokenBurn:  state.TokensBurned,
-			CostEstUSD: state.EstimatedCost,
-		},
+		TargetAgent:   target,
+		Session:       summarizeSession(state),
 	}, nil
+}
+
+func workflowTask(workflow HandoffWorkflow) distill.BriefTask {
+	switch workflow {
+	case WorkflowContinue:
+		return distill.BriefTask{Instruction: "Continue implementation. Check the original goal and latest request against the current working tree. Identify what is already complete, resume the next unfinished step, and verify the affected behavior."}
+	case WorkflowReview:
+		return distill.BriefTask{
+			Instruction:    "Review the current changes for correctness, regressions, and missing tests. Use the working set and patch when available, inspect relevant files for context, and report actionable findings with file references.",
+			PrioritizeDiff: true,
+		}
+	case WorkflowInvestigate:
+		return distill.BriefTask{
+			Instruction:      "Investigate the failure. Start with the latest recorded errors and relevant files, check which prior attempts are evidenced in the brief, and identify the most likely cause and the next diagnostic step.",
+			PrioritizeErrors: true,
+		}
+	default:
+		return distill.BriefTask{}
+	}
 }
 
 // Subscribe returns an event channel for reactive UIs (SSE, WebSockets, or TUI tickers).
 func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-chan Event, error) {
+	workspaceDir, err := filepath.Abs(workspaceDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ch := make(chan Event, 20)
+	ch <- Event{
+		Type: EventSessionUpdated, Timestamp: time.Now(),
+		Payload: map[string]string{"message": "Subscribed to workspace events", "workspace": workspaceDir},
+	}
 	s.subMu.Lock()
 	s.subs[workspaceDir] = append(s.subs[workspaceDir], ch)
+	if s.watches[workspaceDir] == nil {
+		watchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		s.watches[workspaceDir] = cancel
+		go s.watchWorkspace(watchCtx, workspaceDir)
+	}
 	s.subMu.Unlock()
 
-	// Initial welcome event
-	go func() {
-		ch <- Event{
-			Type:      EventSessionUpdated,
-			Timestamp: time.Now(),
-			Payload:   map[string]string{"message": "Subscribed to workspace events", "workspace": workspaceDir},
-		}
-	}()
-
-	// Cleanup channel on context cancellation
 	go func() {
 		<-ctx.Done()
 		s.subMu.Lock()
@@ -137,7 +228,16 @@ func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-
 		curr := s.subs[workspaceDir]
 		for i, c := range curr {
 			if c == ch {
-				s.subs[workspaceDir] = append(curr[:i], curr[i+1:]...)
+				if len(curr) == 1 {
+					s.watches[workspaceDir]()
+					delete(s.watches, workspaceDir)
+					delete(s.subs, workspaceDir)
+				} else {
+					copy(curr[i:], curr[i+1:])
+					curr[len(curr)-1] = nil
+					s.subs[workspaceDir] = curr[:len(curr)-1]
+				}
+				close(ch)
 				break
 			}
 		}
@@ -146,13 +246,29 @@ func (s *DefaultService) Subscribe(ctx context.Context, workspaceDir string) (<-
 	return ch, nil
 }
 
+func (s *DefaultService) watchWorkspace(ctx context.Context, dir string) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	state := &workspaceState{warnedBuckets: make(map[[2]string]quotaWarning)}
+	for {
+		status, err := s.GetStatus(ctx, dir)
+		if err == nil && ctx.Err() == nil {
+			s.publishStatusChanges(dir, state, status, time.Now())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // Publish broadcasts an event to all active subscribers for the given workspace.
 func (s *DefaultService) Publish(workspaceDir string, ev Event) {
 	s.subMu.RLock()
-	chans := append([]chan Event(nil), s.subs[workspaceDir]...)
-	s.subMu.RUnlock()
+	defer s.subMu.RUnlock()
 
-	for _, ch := range chans {
+	for _, ch := range s.subs[workspaceDir] {
 		select {
 		case ch <- ev:
 		default:
@@ -160,35 +276,34 @@ func (s *DefaultService) Publish(workspaceDir string, ev Event) {
 	}
 }
 
-func (s *DefaultService) checkPredictiveAlerts(workspaceDir string, status *SessionStatus) {
-	now := time.Now()
-	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-
-	ws, ok := s.states[workspaceDir]
-	if !ok {
-		ws = &workspaceState{warnedBuckets: make(map[string]RateLimitAlertSeverity)}
-		s.states[workspaceDir] = ws
-	}
-
+func (s *DefaultService) publishStatusChanges(workspaceDir string, ws *workspaceState, status *SessionStatus, now time.Time) {
 	harness := ""
+	session := ""
+	var lastActive time.Time
 	tokens := 0
+	tokensKnown := false
 	cost := 0.0
 	if status.ActiveSession != nil {
 		harness = status.ActiveSession.Harness
+		session = status.ActiveSession.SessionID
+		lastActive = status.ActiveSession.LastActive
 		tokens = status.ActiveSession.TokenBurn
+		tokensKnown = status.ActiveSession.TokenBurnKnown
 		cost = status.ActiveSession.CostEstUSD
 	}
 
 	// 1. Check for token burn spike (delta >= 50,000 tokens)
-	if ws.lastTokens > 0 && tokens > ws.lastTokens {
+	if harness == ws.lastHarness && session == ws.lastSession && tokensKnown && ws.lastTokensKnown && tokens > ws.lastTokens {
 		delta := tokens - ws.lastTokens
 		if delta >= 50000 {
 			displayHarness := harness
 			if len(displayHarness) > 0 {
 				displayHarness = strings.ToUpper(displayHarness[:1]) + displayHarness[1:]
 			}
-			msg := fmt.Sprintf("%s burned %d tokens rapidly (total: %d, ~$%.3f)", displayHarness, delta, tokens, cost)
+			msg := fmt.Sprintf("%s used %d more tokens (total: %d)", displayHarness, delta, tokens)
+			if cost > 0 {
+				msg += fmt.Sprintf(", estimated cost ~$%.3f", cost)
+			}
 			s.Publish(workspaceDir, Event{
 				Type:      EventTokenBurnSpike,
 				Timestamp: now,
@@ -204,33 +319,42 @@ func (s *DefaultService) checkPredictiveAlerts(workspaceDir string, status *Sess
 		}
 	}
 	ws.lastTokens = tokens
+	ws.lastTokensKnown = tokensKnown
 
 	// 2. Check for AI takeover / session update
-	if ws.lastHarness != "" && harness != "" && harness != ws.lastHarness {
+	if harness != "" && (harness != ws.lastHarness || session != ws.lastSession || !lastActive.Equal(ws.lastActive)) {
 		s.Publish(workspaceDir, Event{
 			Type:      EventSessionUpdated,
 			Timestamp: now,
 			Payload: map[string]string{
 				"previous_harness": ws.lastHarness,
 				"active_harness":   harness,
+				"session_id":       session,
 				"workspace":        workspaceDir,
 			},
 		})
 	}
 	if harness != "" {
 		ws.lastHarness = harness
+		ws.lastSession = session
+		ws.lastActive = lastActive
 	}
 
-	// 3. Check for predictive rate-limit alerts (>=80% warning, >=90% critical)
+	// Check each quota window independently so a warning can rearm at reset.
 	for _, limit := range status.UsageLimits {
-		if !limit.ResetsAt.IsZero() && now.After(limit.ResetsAt) {
-			delete(ws.warnedBuckets, limit.Bucket)
+		key := [2]string{limit.Bucket, limit.Window}
+		if !limit.ResetsAt.IsZero() && !now.Before(limit.ResetsAt) {
+			delete(ws.warnedBuckets, key)
 			continue
 		}
-		prevSeverity := ws.warnedBuckets[limit.Bucket]
+		previous := ws.warnedBuckets[key]
+		prevSeverity := previous.severity
+		if !previous.reset.Equal(limit.ResetsAt) {
+			prevSeverity = ""
+		}
 		if limit.UsedPercent >= 90.0 {
 			if prevSeverity != SeverityCritical {
-				ws.warnedBuckets[limit.Bucket] = SeverityCritical
+				ws.warnedBuckets[key] = quotaWarning{severity: SeverityCritical, reset: limit.ResetsAt}
 				msg := fmt.Sprintf("CRITICAL: %s %s quota is at %.1f%% used. Rate limit approaching!", harness, limit.Window, limit.UsedPercent)
 				s.Publish(workspaceDir, Event{
 					Type:      EventRateLimitApproaching,
@@ -246,7 +370,7 @@ func (s *DefaultService) checkPredictiveAlerts(workspaceDir string, status *Sess
 			}
 		} else if limit.UsedPercent >= 80.0 {
 			if prevSeverity == "" {
-				ws.warnedBuckets[limit.Bucket] = SeverityWarning
+				ws.warnedBuckets[key] = quotaWarning{severity: SeverityWarning, reset: limit.ResetsAt}
 				msg := fmt.Sprintf("WARNING: %s %s quota is at %.1f%% used.", harness, limit.Window, limit.UsedPercent)
 				s.Publish(workspaceDir, Event{
 					Type:      EventRateLimitApproaching,
@@ -261,47 +385,73 @@ func (s *DefaultService) checkPredictiveAlerts(workspaceDir string, status *Sess
 				})
 			}
 		} else {
-			delete(ws.warnedBuckets, limit.Bucket)
+			delete(ws.warnedBuckets, key)
 		}
 	}
 }
 
-func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string, includeDiff bool) (*harvester.SessionState, string, error) {
+type agentScan struct {
+	harness string
+	state   *harvester.SessionState
+	err     error
+}
+
+func (s *DefaultService) scanAgents(ctx context.Context, workspaceDir string) ([]agentScan, *harvester.SessionState, error) {
 	scanCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	scans := make([]agentScan, 0, len(s.harvesters))
 	var latest *harvester.SessionState
-	var failures []error
 	for _, h := range s.harvesters {
-		if err := scanCtx.Err(); err != nil {
-			return nil, "", fmt.Errorf("scan agent sessions: %w", err)
+		scan := agentScan{harness: h.Name(), err: scanCtx.Err()}
+		if scan.err == nil {
+			scan.state, scan.err = h.Harvest(scanCtx, workspaceDir)
 		}
-		state, err := h.Harvest(scanCtx, workspaceDir)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", h.Name(), err))
-			continue
+		if scan.err == nil && scan.state != nil && (latest == nil || scan.state.LastUpdated.After(latest.LastUpdated)) {
+			latest = scan.state
 		}
-		if latest == nil || state.LastUpdated.After(latest.LastUpdated) {
-			latest = state
-		}
+		scans = append(scans, scan)
 	}
-	if err := scanCtx.Err(); err != nil {
+	return scans, latest, scanCtx.Err()
+}
+
+const gitTimeoutMessage = "Git inspection timed out; working tree details may be incomplete."
+
+func inspectGit(ctx context.Context, workspaceDir string, includeDiff bool) (*harvester.GitState, error) {
+	gitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	state, err := harvester.InspectGit(gitCtx, workspaceDir, includeDiff)
+	if gitCtx.Err() != nil {
+		return state, gitCtx.Err()
+	}
+	return state, err
+}
+
+func (s *DefaultService) harvestActive(ctx context.Context, workspaceDir string, includeDiff bool) (*harvester.SessionState, string, error) {
+	scans, latest, err := s.scanAgents(ctx, workspaceDir)
+	if err != nil {
 		return nil, "", fmt.Errorf("scan agent sessions: %w", err)
 	}
 	if latest == nil {
+		failures := make([]error, 0, len(scans))
+		for _, scan := range scans {
+			if scan.err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", scan.harness, scan.err))
+			}
+		}
 		return nil, "", fmt.Errorf("no matching agent session for workspace %q: %w", workspaceDir, errors.Join(failures...))
 	}
-	gitCtx, cancelGit := context.WithTimeout(ctx, 2*time.Second)
-	defer cancelGit()
-	gitState, gitErr := harvester.InspectGit(gitCtx, workspaceDir, includeDiff)
+	gitState, gitErr := inspectGit(ctx, workspaceDir, includeDiff)
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
 	if gitState != nil {
 		latest.ActiveFiles = gitState.DirtyFiles
 		latest.GitDiff = gitState.Diff
+		latest.GitBranch = gitState.Branch
+		latest.GitCommit = gitState.Commit
 	}
-	if gitErr != nil && gitCtx.Err() != nil {
-		latest.LastErrors = append(latest.LastErrors, "Git inspection timed out; working tree details may be incomplete.")
+	if errors.Is(gitErr, context.DeadlineExceeded) {
+		latest.LastErrors = append(latest.LastErrors, gitTimeoutMessage)
 	}
 	return latest, latest.SourceHarness, nil
 }

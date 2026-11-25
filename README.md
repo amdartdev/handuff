@@ -51,9 +51,17 @@ CGO_ENABLED=1 go build -o ./handuff ./cmd/handuff
 
 Open **Handuff** in the menu bar to see the active agent and recorded quota, copy a brief, or choose **Quit Handuff**. To watch a different project, run `./handuff tray /path/to/workspace`. Use `./handuff --target cursor tray` to choose the receiving agent.
 
-`handuff status`, `handuff status --json`, and the Windows tray menu show the latest quota windows recorded by the active agent. Frontends can read the same `usage_limits` array through the Go service or the daemon's `GET /api/status?dir=<workspacePath>`. Each window includes the used percentage, observation time, and reset time when provided. The tray automatically stays updated in the background without requiring manual clicks.
+`handuff status` and the workspace dashboard show the latest matching session and observed quota for each supported agent. `handuff status --json` and `GET /api/status?dir=<workspacePath>` expose the same `agents` array. The top-level `usage_limits` still represents the active session and is also used by the tray. Each quota window includes the used percentage, observation time, and reset time when provided.
 
-Quota observations currently come from the matching Codex session's local rollout. The array is empty when the selected session has no quota sample, including Claude Code, Cursor, and Antigravity sessions. The observations update as Codex records new samples.
+Quota observations currently come from matching Codex rollouts. A missing sample leaves the agent's quota array empty. Status reports distinguish missing sessions from unavailable scans.
+
+Quota alerts warn at 80% and become critical at 90% of an observed window. Expired observations stop triggering alerts. In JSON, `token_burn_known` distinguishes an observed zero from a missing token count.
+
+Run `handuff serve` from your project and open the printed loopback URL for the workspace dashboard. It shows the active session, Git branch, and available usage. Choose a receiving agent and whether to include the Git diff, then generate and copy the Markdown preview. Use `handuff serve --port 4322` to select another port. The dashboard is bundled with the executable.
+
+Choose **Continue implementation**, **Review changes**, or **Investigate a failure** when you want the brief to give the receiving agent a specific task. The CLI accepts the same workflows as `--workflow continue`, `--workflow review`, and `--workflow investigate`. For example, run `handuff --target cursor --workflow review --print`. The default is a general handoff.
+
+To keep a brief for later, generate a preview, enter a checkpoint name, and select **Save checkpoint**. Reopen it under **Saved checkpoints**, even after the source session ends. Handuff shows the branch, commit, and capture time and tells you if the current branch or commit differs. Checkpoints are stored as local JSON under `handuff/checkpoints` in your user configuration directory. A saved checkpoint includes the exact preview, including any Git diff you chose to include.
 
 Run Handuff from the workspace directory recorded by the source agent. You can generate a handoff while its session is still active and has usage left. If multiple agents have matching sessions, Handuff uses the most recently active one. The completion summary shows Antigravity's approximate cost at a fixed blended rate of $3 USD per million tokens. For Codex and Claude Code, the summary shows token counts when available and omits the dollar amount.
 
@@ -71,7 +79,6 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
   - **Codex**: Parses local rollout files in `~/.codex/sessions/` or `$CODEX_HOME/sessions/` and matches the recorded working directory.
   - **Claude Code**: Parses local session transcripts in `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/` and matches the recorded working directory.
   - **Cursor**: Reads the desktop app's local SQLite chat history in read-only mode and matches the workspace metadata. Set `HANDUFF_CURSOR_USER_DIR` to the Cursor `User` directory if it is outside the default OS config location. Cursor usage and billing data are unavailable in this integration.
-  - **Claude Code and Cursor**: Planned session sources.
   - **Git Engine**: Collects changed files plus bounded staged and unstaged patch previews.
 - **Distiller**: Summarizes prior requests, constraints, modified files, and recent errors for the receiving agent. Include what you want the agent to do when you share the brief.
 - **Output**: Native system clipboard (`atotto/clipboard`), `stdout`, or `.handuff.md`.
@@ -95,4 +102,12 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
   - [x] Windows system tray companion.
   - [x] macOS menu-bar companion implementation.
   - [ ] When a Mac is available, build with cgo enabled and test the menu-bar companion. Confirm that the menu shows the active agent and available quota, that a copied brief pastes correctly, and that **Quit Handuff** removes the menu item.
-  - [x] Predictive rate-limit alerts (native tray notifications + SSE events).
+  - [x] Threshold-based quota alerts (Windows tray notifications and SSE events).
+
+### Next milestones
+
+- [x] **Local workspace dashboard.** Serve the dashboard from `handuff serve`. Show the resolved workspace path, branch, active agent, last activity, and available usage. Handle missing sessions and daemon disconnects. Let users choose a target, preview the brief with or without the Git diff, and copy it.
+- [x] **Local checkpoints.** Save and reopen named handoff snapshots after the source session moves on. Store the workspace, branch, commit, and capture time with each snapshot. Show when the current branch or commit differs from the saved one.
+- [x] **Agent availability.** List supported agents with matching sessions in the selected workspace and show when each was last active. Display observed quota and reset times where present, flag expired observations, and show “quota unavailable” when the integration has no data.
+- [x] **Handoff workflows.** Support continuing implementation, reviewing changes, and investigating a failure in the CLI and daemon. Use the same source session and workspace for each workflow. Give the recipient a specific task and emphasize next steps, the diff, or recent errors according to the chosen workflow.
+- [ ] **Spend and usage history.** Start with local history for reported usage and clearly labeled API-equivalent estimates where pricing inputs are sufficient. Show actual charges only when a billing source provides them. Keep unknown values visible and preserve provider, time range, and metric source so the figures can be interpreted correctly.

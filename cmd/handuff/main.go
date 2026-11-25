@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	httpadapter "handuff/internal/adapter/http"
@@ -15,16 +16,19 @@ import (
 )
 
 func main() {
-	targetFlag := flag.String("target", "", "Agent receiving the handoff (e.g. codex, antigravity, claude, cursor; defaults to auto)")
-	printFlag := flag.Bool("print", false, "Print handoff brief to stdout instead of copying to clipboard")
-	jsonFlag := flag.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
-	outFlag := flag.String("out", "", "Write handoff brief to file instead of clipboard")
-	portFlag := flag.Int("port", 4321, "Port for daemon mode ('handuff serve')")
-	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: handuff [flags] [workspace|status|serve|tray]")
-		flag.PrintDefaults()
+	cli := flag.NewFlagSet("handuff", flag.ExitOnError)
+	targetFlag := cli.String("target", "", "Receiving agent (default: codex for handoff, automatic for tray)")
+	workflowFlag := cli.String("workflow", "general", "Handoff workflow: general, continue, review, or investigate")
+	printFlag := cli.Bool("print", false, "Print handoff brief to stdout instead of copying to clipboard")
+	cli.BoolVar(printFlag, "p", false, "Alias for --print")
+	jsonFlag := cli.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
+	outFlag := cli.String("out", "", "Write handoff brief to file instead of clipboard")
+	portFlag := cli.Int("port", 4321, "Port for daemon mode ('handuff serve')")
+	cli.Usage = func() {
+		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|serve|tray]")
+		cli.PrintDefaults()
 	}
-	flag.Parse()
+	_ = cli.Parse(os.Args[1:])
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -32,21 +36,52 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Support flags placed after subcommands (e.g. `handuff status --json`)
-	for _, a := range os.Args[1:] {
-		if a == "--json" || a == "-json" {
-			*jsonFlag = true
+	args := cli.Args()
+	command := ""
+	if len(args) > 0 {
+		command = args[0]
+		_ = cli.Parse(args[1:])
+		args = cli.Args()
+	}
+	usageError := func(message string) {
+		if *jsonFlag {
+			_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": message})
+		} else {
+			fmt.Fprintln(os.Stderr, message)
+			cli.Usage()
 		}
-		if a == "--print" || a == "-p" {
-			*printFlag = true
+		os.Exit(2)
+	}
+	allowed := map[string][]string{
+		"": {"target", "workflow", "print", "p", "json", "out"}, "workspace": {"json"}, "status": {"json"},
+		"serve": {"port"}, "tray": {"target"},
+	}
+	flags, known := allowed[command]
+	if !known {
+		usageError(fmt.Sprintf("unknown command %q", command))
+	}
+	cli.Visit(func(f *flag.Flag) {
+		if !slices.Contains(flags, f.Name) {
+			name := command
+			if name == "" {
+				name = "handoff"
+			}
+			usageError(fmt.Sprintf("--%s is unsupported for %s", f.Name, name))
 		}
+	})
+	if len(args) > 1 || len(args) == 1 && command != "tray" {
+		usageError("unexpected positional argument")
+	}
+	if *portFlag < 0 || *portFlag > 65535 {
+		usageError("port must be between 0 and 65535")
+	}
+	if (*printFlag && *jsonFlag) || (*outFlag != "" && (*printFlag || *jsonFlag)) {
+		usageError("--print, --json, and --out are mutually exclusive")
 	}
 
 	svc := handuff.NewService()
-	args := flag.Args()
-
-	if len(args) > 0 {
-		switch args[0] {
+	if command != "" {
+		switch command {
 		case "workspace":
 			if *jsonFlag {
 				json.NewEncoder(os.Stdout).Encode(map[string]string{"workspace": cwd})
@@ -68,8 +103,11 @@ func main() {
 			return
 		case "tray":
 			target := *targetFlag
-			if len(args) > 1 {
-				cwd = args[1]
+			if len(args) == 1 {
+				cwd, err = filepath.Abs(args[0])
+				if err != nil {
+					usageError(err.Error())
+				}
 			}
 			if err := runTray(svc, cwd, target); err != nil {
 				fmt.Fprintf(os.Stderr, "Tray error: %v\n", err)
@@ -83,14 +121,19 @@ func main() {
 	if target == "" {
 		target = "codex"
 	}
-	runHandoff(svc, cwd, target, *printFlag, *jsonFlag, *outFlag)
+	workflow := handuff.HandoffWorkflow(*workflowFlag)
+	if err := workflow.Validate(); err != nil {
+		usageError(err.Error())
+	}
+	runHandoff(svc, cwd, target, workflow, *printFlag, *jsonFlag, *outFlag)
 }
 
-func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jsonOutput bool, outFile string) {
+func runHandoff(svc handuff.Service, cwd, targetAgent string, workflow handuff.HandoffWorkflow, printToStdout, jsonOutput bool, outFile string) {
 	ctx := context.Background()
 	req := &handuff.HandoffRequest{
 		WorkspaceDir: cwd,
 		TargetAgent:  targetAgent,
+		Workflow:     workflow,
 	}
 
 	res, err := svc.GenerateHandoff(ctx, req)
@@ -119,7 +162,7 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jso
 	}
 
 	if printToStdout {
-		fmt.Println(res.BriefMarkdown)
+		fmt.Print(res.BriefMarkdown)
 		fmt.Fprintf(os.Stderr, "Workspace: %s\n", res.Session.Workspace)
 		return
 	}
@@ -127,7 +170,8 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jso
 	// Default: Copy to system clipboard
 	if err := clipboard.WriteAll(res.BriefMarkdown); err != nil {
 		fmt.Fprintf(os.Stderr, "Workspace: %s\n", res.Session.Workspace)
-		fmt.Fprintf(os.Stderr, "⚠️  Failed to copy to clipboard (%v). Printing to stdout:\n\n%s\n", err, res.BriefMarkdown)
+		fmt.Fprintf(os.Stderr, "⚠️  Failed to copy to clipboard (%v). Printing to stdout.\n", err)
+		fmt.Print(res.BriefMarkdown)
 		return
 	}
 
@@ -138,8 +182,10 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, printToStdout, jso
 	fmt.Printf("• Estimated brief tokens: %d\n", res.TokenEstimate)
 	if res.Session.CostEstUSD > 0 {
 		fmt.Printf("• Total session tokens: %d (~$%.3f)\n", res.Session.TokenBurn, res.Session.CostEstUSD)
-	} else {
+	} else if res.Session.TokenBurnKnown {
 		fmt.Printf("• Total session tokens: %d\n", res.Session.TokenBurn)
+	} else {
+		fmt.Println("• Total session tokens: unavailable")
 	}
 	fmt.Println("📋 Handoff brief copied. Paste it into your next agent's chat.")
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -167,7 +213,7 @@ func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
 	fmt.Printf("• Project: %s\n", projectName)
 	if status.ActiveSession != nil {
 		fmt.Printf("• Active Harness: %s\n", status.ActiveSession.Harness)
-		if status.ActiveSession.Harness == "cursor" && status.ActiveSession.TokenBurn == 0 {
+		if !status.ActiveSession.TokenBurnKnown {
 			fmt.Println("• Tokens Burned: unavailable")
 		} else {
 			fmt.Printf("• Tokens Burned: %d\n", status.ActiveSession.TokenBurn)
@@ -175,9 +221,34 @@ func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
 		if status.ActiveSession.CostEstUSD > 0 {
 			fmt.Printf("• Estimated Cost: $%.4f\n", status.ActiveSession.CostEstUSD)
 		}
+	} else {
+		fmt.Println("• No matching agent session")
 	}
-	for _, line := range usageLimitLines(status.UsageLimits, time.Now()) {
-		fmt.Println("• " + line)
+	if len(status.Agents) > 0 {
+		fmt.Println("Agents in this workspace")
+		now := time.Now()
+		for _, agent := range status.Agents {
+			label := string(agent.Result)
+			switch agent.Result {
+			case handuff.AgentMatched:
+				label = "last active " + agent.LastActive.Local().Format("Jan 2 15:04 MST")
+				if agent.Active {
+					label = "active · " + label
+				}
+			case handuff.AgentNoSession:
+				label = "no matching session"
+			case handuff.AgentScanUnavailable:
+				label = "scan unavailable"
+			}
+			fmt.Printf("• %s · %s\n", agent.Harness, label)
+			if len(agent.UsageLimits) == 0 {
+				fmt.Println("   Quota unavailable")
+			} else {
+				for _, line := range usageLimitLines(agent.UsageLimits, now) {
+					fmt.Println("   " + line)
+				}
+			}
+		}
 	}
 	fmt.Printf("• Dirty Files: %d\n", status.DirtyCount)
 	for _, f := range status.ActiveFiles {
@@ -205,9 +276,10 @@ func usageLimitLines(limits []handuff.UsageLimit, now time.Time) []string {
 				line += " · reset passed, awaiting fresh sample"
 			}
 		}
-		if limit.IsCritical() {
+		current := limit.ResetsAt.IsZero() || now.Before(limit.ResetsAt)
+		if current && limit.UsedPercent >= 90 {
 			line += " · 🚨 CRITICAL (approaching limit)"
-		} else if limit.IsApproaching() {
+		} else if current && limit.UsedPercent >= 80 {
 			line += " · ⚠️ WARNING (approaching limit)"
 		}
 		lines = append(lines, line)

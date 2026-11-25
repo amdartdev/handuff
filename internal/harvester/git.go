@@ -13,23 +13,38 @@ type GitState struct {
 	DirtyFiles []string
 	Diff       string
 	Branch     string
+	Commit     string
+}
+
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 250 * time.Millisecond
+	return cmd
+}
+
+// GitRevision returns the checked-out branch and commit, when available.
+func GitRevision(ctx context.Context, dir string) (branch, commit string) {
+	if out, err := gitCommand(ctx, dir, "rev-parse", "--verify", "HEAD").Output(); err == nil {
+		commit = strings.TrimSpace(string(out))
+	}
+	if out, err := gitCommand(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD").Output(); err == nil {
+		branch = strings.TrimSpace(string(out))
+	} else if commit != "" {
+		branch = "HEAD"
+	}
+	return branch, commit
 }
 
 // InspectGit gathers uncommitted files and diff from the workspace.
 func InspectGit(ctx context.Context, workspaceDir string, includeDiff bool) (*GitState, error) {
 	state := &GitState{}
 	command := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
-		cmd.Dir = workspaceDir
-		cmd.WaitDelay = 250 * time.Millisecond
-		return cmd
+		return gitCommand(ctx, workspaceDir, args...)
 	}
 
 	// 1. Get branch
-	branchCmd := command("rev-parse", "--abbrev-ref", "HEAD")
-	if out, err := branchCmd.Output(); err == nil {
-		state.Branch = strings.TrimSpace(string(out))
-	}
+	state.Branch, state.Commit = GitRevision(ctx, workspaceDir)
 
 	// 2. Get dirty files (status -s)
 	statusCmd := command("status", "-s")

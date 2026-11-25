@@ -1,5 +1,7 @@
 # Handuff Architecture & UI-Agnostic Design
 
+Handuff features use a shared backend with documented, machine-readable interfaces. New workflows should be available to independently built frontends through the Go service, local HTTP/SSE, or CLI JSON. The embedded dashboard consumes the public daemon API.
+
 Handuff is architected around **Hexagonal / Ports & Adapters Architecture**. The core domain logic is completely divorced from the terminal, stdin/stdout, and filesystem side-effects, making it trivial to pair with **any UI layer**:
 
 1. **Native Desktop Apps**: [Wails](https://wails.io) (Go + React/Vue/Svelte), [Tauri](https://tauri.app) (Rust/Web frontend invoking `handuff`), Fyne.
@@ -53,9 +55,18 @@ Handuff is architected around **Hexagonal / Ports & Adapters Architecture**. The
 ### Option A: The Universal HTTP & SSE Daemon (`handuff serve`)
 Any web-based UI (React, Svelte, Vue, Electron, or Tauri) connects to Handuff running as a lightweight local daemon on `127.0.0.1:4321`:
 
-- `GET /api/status?dir=<workspacePath>`: Retrieves active session metrics, token burn, and git status.
-- `POST /api/handoff`: Body: `{"workspace_dir": "...", "target_agent": "codex"}` -> Returns generated brief.
-- `GET /api/events?dir=<workspacePath>`: Real-time **Server-Sent Events (SSE)** stream. Automatically pushes `TOKEN_BURN_SPIKE`, `RATE_LIMIT_APPROACHING`, and `SESSION_UPDATED` events to your frontend.
+- `GET /` serves the embedded workspace dashboard. `GET /health` returns daemon health and its default workspace.
+- `GET /api/status?dir=<workspacePath>` returns the resolved `workspace`, active session, Git status, and an `agents` array. It shares the schema of `handuff status --json`.
+- `POST /api/handoff` accepts a JSON object such as `{"workspace_dir":"...","target_agent":"codex"}` and returns the generated brief. The default includes a bounded Git diff. Set `include_diff` to false to omit it or `max_diff_lines` to a positive integer to further cap it. Request bodies are limited to 16 KiB.
+  Set `workflow` to `general`, `continue`, `review`, or `investigate`. Omitting it selects `general`. The response echoes the selected workflow and an unsupported ID returns HTTP 400. CLI clients use `--workflow` with the same IDs and can read the result through `--json`.
+- `GET /api/events?dir=<workspacePath>` opens a Server-Sent Events stream. The daemon refreshes each subscribed workspace in the background and sends session changes, token increases, and observed quota threshold alerts.
+- `GET /api/checkpoints` lists saved checkpoint metadata for the daemon workspace. `POST /api/checkpoints` saves a name and the generated handoff response as `{"name":"Before the migration","handoff":{…}}`. `GET /api/checkpoints/{id}` opens the saved Markdown and reports whether the current Git revision changed.
+
+The workspace defaults to the daemon's working directory. HTTP access is loopback-only, and browser requests must use the same origin as the daemon. API errors use an `error` string in a JSON object.
+
+Each entry in `agents` has a `harness` ID, a `result` of `matched`, `no_session`, or `scan_unavailable`, an `active` boolean, and a `usage_limits` array. Matched sessions include `last_active` when known. An empty quota array means no observation, and a recorded `used_percent` of zero is a valid reading. Use `resets_at` when present to display expiry. A valid workspace with zero matches returns HTTP 200 with `active_session` omitted. A partial scan includes successful matches and flags unchecked or failed agents. The top-level quota remains scoped to the active session.
+
+A native frontend can launch `handuff serve --port 0` in its selected workspace and use the loopback address printed at startup. Fetch status on connection and after session events, and poll if the UI needs to pick up activity changes for non-active agents. Browser frontends need to share the daemon origin or use a native bridge that calls the loopback API.
 
 ### Option B: Direct Go Library Import (`pkg/handuff`)
 For Go-based desktop GUI frameworks like **Wails** or **Fyne**:
@@ -89,7 +100,7 @@ type Event struct {
 }
 ```
 
-Any UI can subscribe to this stream over Go channels or SSE (`/api/events`) to show real-time burn gauges and trigger rate-limit warning banners before the model hits its quota wall.
+Clients can subscribe over Go channels or SSE (`/api/events`). Quota alerts are based on observed usage at 80% and 90%, and each quota window is tracked independently.
 
 ---
 

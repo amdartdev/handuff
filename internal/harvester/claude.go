@@ -3,7 +3,6 @@ package harvester
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,10 +23,14 @@ func (h ClaudeHarvester) Harvest(ctx context.Context, workspaceDir string) (*Ses
 	}
 	projects := filepath.Join(configDir, "projects")
 	dirs, err := os.ReadDir(projects)
+	if os.IsNotExist(err) {
+		return nil, ErrNoSession
+	}
 	if err != nil {
 		return nil, err
 	}
 	var latest *SessionState
+	var scanErr error
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -38,6 +41,7 @@ func (h ClaudeHarvester) Harvest(ctx context.Context, workspaceDir string) (*Ses
 		project := filepath.Join(projects, dir.Name())
 		files, err := os.ReadDir(project)
 		if err != nil {
+			scanErr = err
 			continue
 		}
 		for _, file := range files {
@@ -51,14 +55,19 @@ func (h ClaudeHarvester) Harvest(ctx context.Context, workspaceDir string) (*Ses
 			if err != nil || (latest != nil && !info.ModTime().After(latest.LastUpdated)) {
 				continue
 			}
-			state := &SessionState{SourceHarness: h.Name(), WorkspaceDir: workspaceDir, LastUpdated: info.ModTime()}
-			if err := readClaudeSession(ctx, filepath.Join(project, file.Name()), state); err == nil && state.Goal != "" {
+			state := &SessionState{SessionID: file.Name(), SourceHarness: h.Name(), WorkspaceDir: workspaceDir, LastUpdated: info.ModTime()}
+			if err := readClaudeSession(ctx, filepath.Join(project, file.Name()), state); err != nil {
+				scanErr = err
+			} else if state.Goal != "" {
 				latest = state
 			}
 		}
 	}
 	if latest == nil {
-		return nil, fmt.Errorf("no transcript with a user prompt and matching workspace metadata")
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		return nil, ErrNoSession
 	}
 	return latest, nil
 }
@@ -92,7 +101,7 @@ func readClaudeSession(ctx context.Context, path string, state *SessionState) er
 			Message     struct {
 				ID      string          `json:"id"`
 				Content json.RawMessage `json:"content"`
-				Usage   struct {
+				Usage   *struct {
 					Input         int `json:"input_tokens"`
 					Output        int `json:"output_tokens"`
 					CacheRead     int `json:"cache_read_input_tokens"`
@@ -114,8 +123,12 @@ func readClaudeSession(ctx context.Context, path string, state *SessionState) er
 		}
 		if record.Type == "assistant" {
 			usage := record.Message.Usage
+			if usage == nil || record.Message.ID == "" {
+				return true
+			}
 			total := usage.Input + usage.Output + usage.CacheRead + usage.CacheCreation
-			if id := record.Message.ID; id != "" && total > usageByMessage[id] {
+			state.TokensKnown = state.TokensKnown || total >= 0
+			if id := record.Message.ID; total > usageByMessage[id] {
 				state.TokensBurned += total - usageByMessage[id]
 				usageByMessage[id] = total
 			}

@@ -2,8 +2,11 @@ package harvester
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+var ErrNoSession = errors.New("no matching agent session")
 
 // ToolCall represents a tool action performed by an agent.
 type ToolCall struct {
@@ -15,6 +18,7 @@ type ToolCall struct {
 
 // SessionState encapsulates the recovered working memory of an active agent session.
 type SessionState struct {
+	SessionID     string
 	SourceHarness string    `json:"source_harness"` // "antigravity", "codex", "claude", "cursor"
 	WorkspaceDir  string    `json:"workspace_dir"`
 	LastUpdated   time.Time `json:"last_updated"`
@@ -28,9 +32,12 @@ type SessionState struct {
 	// Working Set
 	ActiveFiles []string `json:"active_files"`
 	GitDiff     string   `json:"git_diff,omitempty"`
+	GitBranch   string
+	GitCommit   string
 
 	// Metrics
-	TokensBurned  int          `json:"tokens_burned,omitempty"`
+	TokensBurned  int `json:"tokens_burned,omitempty"`
+	TokensKnown   bool
 	EstimatedCost float64      `json:"estimated_cost,omitempty"`
 	UsageLimits   []UsageLimit `json:"usage_limits,omitempty"`
 }

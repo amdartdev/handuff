@@ -93,7 +93,7 @@ func TestHandoffCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		writeFixture(t, filepath.Join(ag, "brain", fixture.id, ".system_generated", "logs", "transcript.jsonl"), string(row)+"\n")
+		writeFixture(t, filepath.Join(ag, "brain", fixture.id, ".system_generated", "logs", "transcript.jsonl"), string(row)+"\n"+`{"type":`)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -137,6 +137,51 @@ func TestHandoffCLI(t *testing.T) {
 		}
 	}
 	verify("Correct Antigravity goal", "Wrong Antigravity goal")
+	for _, args := range []string{"unknown", "status extra", "status --print", "--print --json", "serve --port 65536", "--workflow invalid", "status --workflow review"} {
+		out, diagnostic, err := run(workspace, args)
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != 2 || out != "" || diagnostic == "" {
+			t.Fatalf("%q: expected usage error on stderr, got %q, %q, %v", args, out, diagnostic, err)
+		}
+	}
+	outFile := filepath.Join(root, "handoff.md")
+	// The subprocess fixture splits argument strings on spaces, so use a relative path.
+	if _, diagnostic, err := run(workspace, "--out ../handoff.md"); err != nil || diagnostic != "" {
+		t.Fatalf("file handoff: %v (%s)", err, diagnostic)
+	}
+	fileBrief, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	printedBrief, _, err := run(workspace, "-p")
+	if err != nil || printedBrief != string(fileBrief) {
+		t.Fatalf("file and stdout briefs differ: %v", err)
+	}
+	jsonBrief, diagnostic, err := run(workspace, "--json")
+	var handoff handuff.HandoffResponse
+	if err != nil || diagnostic != "" || json.Unmarshal([]byte(jsonBrief), &handoff) != nil || handoff.BriefMarkdown != printedBrief {
+		t.Fatalf("JSON and stdout briefs differ: %v (%s)", err, diagnostic)
+	}
+	if handoff.Workflow != handuff.WorkflowGeneral {
+		t.Fatalf("default workflow = %q", handoff.Workflow)
+	}
+	for workflow, instruction := range map[string]string{
+		"continue": "Continue implementation.", "review": "Review the current changes", "investigate": "Investigate the failure.",
+	} {
+		out, diagnostic, err := run(workspace, "--workflow "+workflow+" --json")
+		var result handuff.HandoffResponse
+		if err != nil || diagnostic != "" || json.Unmarshal([]byte(out), &result) != nil ||
+			result.Workflow != handuff.HandoffWorkflow(workflow) || result.Session == nil || result.Session.Workspace != workspace ||
+			result.SourceHarness != handoff.SourceHarness || !strings.Contains(result.BriefMarkdown, instruction) {
+			t.Fatalf("unexpected %s handoff: %v (%s)\n%s", workflow, err, diagnostic, out)
+		}
+		if workflow == "review" {
+			patch := strings.Index(result.BriefMarkdown, "+staged value")
+			if patch < 0 || patch >= strings.Index(result.BriefMarkdown, "Original User Request") {
+				t.Fatal("review should put the patch before earlier requests")
+			}
+		}
+	}
 
 	for _, fixture := range []struct {
 		id, dir, goal string
@@ -144,6 +189,7 @@ func TestHandoffCLI(t *testing.T) {
 	}{
 		{"target", workspace, "Correct Codex goal", 1},
 		{"other", root, "Wrong Codex goal", 2},
+		{"older", workspace, "Older Codex goal", 0},
 	} {
 		path := filepath.Join(codexHome, "sessions", "2026", "02", "04", "rollout-"+fixture.id+".jsonl")
 		metadata, err := json.Marshal(map[string]any{"type": "session_meta", "payload": map[string]string{"cwd": fixture.dir}})
@@ -157,7 +203,9 @@ func TestHandoffCLI(t *testing.T) {
 		writeFixture(t, path, string(metadata)+"\n"+string(message)+"\n"+
 			`{"timestamp":"2026-02-04T00:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":90}}}}`+"\n"+
 			`{"timestamp":"2026-02-04T00:01:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":0,"window_minutes":300,"resets_at":1770199200},"secondary":{"used_percent":42.5,"window_minutes":10080}}}}`+"\n"+
-			`{"timestamp":"2026-02-04T00:02:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":null}}`+"\n")
+			`{"timestamp":"2026-02-04T00:02:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":0}},"rate_limits":null}}`+"\n"+
+			`{"timestamp":"2026-02-04T00:03:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":43,"window_minutes":10080}}}}`+"\n"+
+			`{"type":"event_msg","payload":`)
 		stamp := time.Date(2026, 2, 4, fixture.hour, 0, 0, 0, time.UTC)
 		if err := os.Chtimes(path, stamp, stamp); err != nil {
 			t.Fatal(err)
@@ -169,7 +217,8 @@ func TestHandoffCLI(t *testing.T) {
 		t.Fatalf("Codex status: %v\n%s", err, summary)
 	}
 	var quota struct {
-		UsageLimits []struct {
+		ActiveSession *handuff.SessionSummary `json:"active_session"`
+		UsageLimits   []struct {
 			UsedPercent *float64  `json:"used_percent"`
 			ObservedAt  time.Time `json:"observed_at"`
 			ResetsAt    time.Time `json:"resets_at"`
@@ -178,15 +227,22 @@ func TestHandoffCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &quota); err != nil || len(quota.UsageLimits) != 2 {
 		t.Fatalf("expected two quota windows: %v\n%s", err, out)
 	}
+	if quota.ActiveSession == nil || !quota.ActiveSession.TokenBurnKnown || quota.ActiveSession.TokenBurn != 0 {
+		t.Fatalf("expected an observed zero token count: %s", out)
+	}
 	primary, secondary := quota.UsageLimits[0], quota.UsageLimits[1]
 	if primary.UsedPercent == nil || *primary.UsedPercent != 0 || primary.ObservedAt.Format(time.RFC3339) != "2026-02-04T00:01:00Z" || primary.ResetsAt.Unix() != 1770199200 ||
-		secondary.UsedPercent == nil || *secondary.UsedPercent != 42.5 {
+		secondary.UsedPercent == nil || *secondary.UsedPercent != 43 {
 		t.Fatalf("unexpected quota values:\n%s", out)
 	}
 
-	for _, fixture := range []struct{ name, cwd, goal string }{
-		{"target", workspace, "Correct Claude goal"},
-		{"other", root, "Wrong Claude goal"},
+	for _, fixture := range []struct {
+		name, cwd, goal string
+		hour            int
+	}{
+		{"target", workspace, "Correct Claude goal", 1},
+		{"other", root, "Wrong Claude goal", 2},
+		{"older", workspace, "Older Claude goal", 0},
 	} {
 		path := filepath.Join(claudeHome, "projects", "encoded-project", fixture.name+".jsonl")
 		cwd, err := json.Marshal(fixture.cwd)
@@ -198,11 +254,8 @@ func TestHandoffCLI(t *testing.T) {
 {"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":3,"output_tokens":5,"cache_read_input_tokens":10}}}
 {"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":[{"type":"text","text":"fixture tool failed"}]}]}}
 {"type":"user","message":{"content":[{"type":"text","text":"Finish Claude follow-up"}]}}
-`)
-		stamp := time.Date(2026, 2, 5, 1, 0, 0, 0, time.UTC)
-		if fixture.name == "other" {
-			stamp = stamp.Add(time.Hour)
-		}
+`+`{"type":"assistant","message":`)
+		stamp := time.Date(2026, 2, 5, fixture.hour, 0, 0, 0, time.UTC)
 		if err := os.Chtimes(path, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +264,11 @@ func TestHandoffCLI(t *testing.T) {
 	if out, summary, err := run(workspace, "--print"); err != nil || !strings.Contains(out, "Finish Claude follow-up") || !strings.Contains(out, "fixture tool failed") {
 		t.Fatalf("Claude handoff: %v\n%s\n%s", err, summary, out)
 	}
-	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: claude") || !strings.Contains(out, "Tokens Burned: 18") || !strings.Contains(out, "Usage limits: unavailable") || strings.Contains(out, "Estimated Cost") {
+	if out, summary, err := run(workspace, "--workflow investigate --print"); err != nil ||
+		!strings.Contains(out, "fixture tool failed") || strings.Index(out, "fixture tool failed") >= strings.Index(out, "Original User Request") {
+		t.Fatalf("investigation should lead with recorded errors: %v (%s)\n%s", err, summary, out)
+	}
+	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: claude") || !strings.Contains(out, "Tokens Burned: 18") || !strings.Contains(out, "Quota unavailable") || strings.Contains(out, "Estimated Cost") {
 		t.Fatalf("Claude status: %v\n%s\n%s", err, summary, out)
 	}
 
@@ -223,6 +280,7 @@ func TestHandoffCLI(t *testing.T) {
 		"bubbleId:target:last":  `{"type":1,"text":"Finish Cursor follow-up"}`,
 		"composerData:other":    `{"conversation":[{"type":1,"text":"Wrong Cursor goal"}]}`,
 		"composerData:older":    `{"conversation":[{"type":1,"text":"Older Cursor goal"}]}`,
+		"composerData:broken":   `{"conversation":`,
 	} {
 		if _, err := global.Exec(`INSERT INTO cursorDiskKV VALUES (?, ?)`, key, value); err != nil {
 			t.Fatal(err)
@@ -251,6 +309,7 @@ func TestHandoffCLI(t *testing.T) {
 		heads := []map[string]any{{"composerId": fixture.id, "lastUpdatedAt": stamp}}
 		if fixture.id == "target" {
 			heads = append(heads, map[string]any{"composerId": "older", "lastUpdatedAt": stamp - 1})
+			heads = append(heads, map[string]any{"composerId": "broken", "lastUpdatedAt": stamp + 1})
 		}
 		index, err := json.Marshal(map[string]any{"allComposers": heads})
 		if err != nil {
@@ -270,6 +329,28 @@ func TestHandoffCLI(t *testing.T) {
 	if out, summary, err := run(workspace, "status"); err != nil || !strings.Contains(out, "Active Harness: cursor") || !strings.Contains(out, "Tokens Burned: unavailable") || strings.Contains(out, "Estimated Cost") {
 		t.Fatalf("Cursor status: %v\n%s\n%s", err, summary, out)
 	}
+	report, summary, err := run(workspace, "status --json")
+	var status handuff.SessionStatus
+	if err != nil || summary != "" || json.Unmarshal([]byte(report), &status) != nil || len(status.Agents) != 4 ||
+		status.Workspace != workspace || status.ActiveSession == nil || status.ActiveSession.Harness != "cursor" {
+		t.Fatalf("expected mixed-agent status, got %v (%s)\n%s", err, summary, report)
+	}
+	for _, agent := range status.Agents {
+		if agent.Result != handuff.AgentMatched || agent.LastActive.IsZero() || agent.Active != (agent.Harness == "cursor") {
+			t.Errorf("unexpected availability for %s: %+v", agent.Harness, agent)
+		}
+		if agent.Harness == "codex" {
+			if len(agent.UsageLimits) != 2 || agent.UsageLimits[0].UsedPercent != 0 || agent.UsageLimits[0].ResetsAt.IsZero() {
+				t.Errorf("expected Codex observed zero quota with a reset time: %+v", agent.UsageLimits)
+			}
+		} else if len(agent.UsageLimits) != 0 {
+			t.Errorf("unexpected quota for %s: %+v", agent.Harness, agent.UsageLimits)
+		}
+	}
+	if out, summary, err := run(workspace, "status"); err != nil || summary != "" ||
+		!strings.Contains(out, "0.0% used") || !strings.Contains(out, "reset passed, awaiting fresh sample") {
+		t.Fatalf("expected observed and expired quota in CLI status: %v (%s)\n%s", err, summary, out)
+	}
 
 	unmatched := filepath.Join(root, "unmatched")
 	mkdir(t, unmatched)
@@ -278,6 +359,16 @@ func TestHandoffCLI(t *testing.T) {
 	}
 	if _, summary, err := run(unmatched, "--print"); err == nil || !strings.Contains(summary, "no matching agent session") {
 		t.Fatalf("expected a clear workspace error, got %v\n%s", err, summary)
+	}
+	report, summary, err = run(unmatched, "status --json")
+	var empty handuff.SessionStatus
+	if err != nil || summary != "" || json.Unmarshal([]byte(report), &empty) != nil || empty.ActiveSession != nil || len(empty.Agents) != 4 {
+		t.Fatalf("expected status without an active session: %v (%s)\n%s", err, summary, report)
+	}
+	for _, agent := range empty.Agents {
+		if agent.Result != handuff.AgentNoSession || agent.Active {
+			t.Errorf("unexpected availability in unmatched workspace: %+v", agent)
+		}
 	}
 }
 
@@ -362,6 +453,11 @@ func TestBrainTranscriptFallback(t *testing.T) {
 	if subStatus.ActiveSession == nil || subStatus.ActiveSession.Harness != "antigravity" {
 		t.Fatalf("expected active harness 'antigravity' from subdir, got: %v", subStatus.ActiveSession)
 	}
+	neighbor := filepath.Join(root, "handuff")
+	mkdir(t, neighbor)
+	if status, err := svc.GetStatus(context.Background(), neighbor); err != nil || status.ActiveSession != nil {
+		t.Fatal("a sibling with a shared path prefix matched the transcript")
+	}
 }
 
 func TestUsageLimitAlertLines(t *testing.T) {
@@ -437,5 +533,14 @@ func TestPredictiveEventsSubscription(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for rate limit event")
+	}
+	cancel()
+	select {
+	case _, open := <-events:
+		if open {
+			t.Fatal("expected subscription to close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("subscription did not close after cancellation")
 	}
 }
