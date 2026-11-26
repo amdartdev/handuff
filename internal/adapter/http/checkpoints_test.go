@@ -16,6 +16,15 @@ import (
 
 func TestCheckpointSaveAndReopen(t *testing.T) {
 	dir := t.TempDir()
+	// Git marks object files read-only; Windows cannot delete them until writable.
+	t.Cleanup(func() {
+		_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+			if err == nil {
+				_ = os.Chmod(path, 0o777)
+			}
+			return nil
+		})
+	})
 	t.Chdir(dir)
 	storage := t.TempDir()
 	git := func(args ...string) string {
