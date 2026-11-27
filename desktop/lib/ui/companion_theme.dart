@@ -29,20 +29,24 @@ ThemeData companionTheme() {
     borderSide: const BorderSide(color: line),
   );
   return base.copyWith(
-    textTheme: base.textTheme.copyWith(
-      headlineLarge: const TextStyle(
-        fontSize: 36,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -1.5,
-        height: 1.12,
-      ),
-      titleLarge: const TextStyle(
-        fontSize: 21,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -.4,
-      ),
-      bodyMedium: const TextStyle(fontSize: 14, height: 1.45),
-    ),
+    textTheme: base.textTheme
+        .apply(bodyColor: ink, displayColor: ink)
+        .copyWith(
+          headlineLarge: const TextStyle(
+            color: ink,
+            fontSize: 36,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -1.5,
+            height: 1.12,
+          ),
+          titleLarge: const TextStyle(
+            color: ink,
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.4,
+          ),
+          bodyMedium: const TextStyle(color: ink, fontSize: 14, height: 1.45),
+        ),
     cardTheme: CardThemeData(
       color: Colors.white,
       margin: EdgeInsets.zero,

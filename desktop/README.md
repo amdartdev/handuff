@@ -28,7 +28,7 @@ Push-Location desktop
 flutter pub get
 flutter analyze
 flutter test
-flutter build windows
+flutter build windows --no-tree-shake-icons
 Pop-Location
 $release = 'desktop/build/windows/x64/runner/Release'
 Copy-Item handuff.exe $release
