@@ -20,6 +20,7 @@ func (h availabilityHarvester) Harvest(ctx context.Context, dir string) (*harves
 }
 
 func TestAvailabilityRetainsSuccessfulProviders(t *testing.T) {
+	isolateUserConfig(t)
 	service := NewService()
 	service.harvesters = []harvester.Harvester{
 		availabilityHarvester{"antigravity", func(context.Context, string) (*harvester.SessionState, error) {
@@ -57,6 +58,7 @@ func TestAvailabilityRetainsSuccessfulProviders(t *testing.T) {
 }
 
 func TestQuotaAlertWindows(t *testing.T) {
+	isolateUserConfig(t)
 	service := NewService()
 	dir := t.TempDir()
 	events := make(chan Event, 20)

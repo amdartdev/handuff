@@ -139,7 +139,8 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 	}
 	settings, err := ReadSettings(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read Handuff settings: %w", err)
+		// Preferences are optional; an unreadable settings store must not block a handoff.
+		settings = Settings{}
 	}
 	workflow := req.Workflow
 	if workflow == "" && settings.Workflow != nil {
