@@ -260,7 +260,7 @@ LRESULT CALLBACK Companion::OverlayProc(HWND window, UINT message, WPARAM wparam
     HDC dc = BeginPaint(window, &paint);
     RECT rect{};
     GetClientRect(window, &rect);
-    HBRUSH background = CreateSolidBrush(RGB(22, 69, 55));
+    HBRUSH background = CreateSolidBrush(RGB(98, 66, 170));
     FillRect(dc, &rect, background);
     DeleteObject(background);
     SetTextColor(dc, RGB(255, 255, 255));

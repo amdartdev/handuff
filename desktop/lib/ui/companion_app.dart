@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'companion_view.dart';
 import 'companion_view_model.dart';
+import 'companion_theme.dart';
 
 class CompanionApp extends StatefulWidget {
   const CompanionApp({super.key, required this.viewModel});
@@ -30,15 +31,7 @@ class _CompanionAppState extends State<CompanionApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Handuff Companion',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff22684f)),
-      scaffoldBackgroundColor: const Color(0xfff4f6f1),
-      useMaterial3: true,
-      cardTheme: const CardThemeData(
-        color: Colors.white,
-        margin: EdgeInsets.zero,
-      ),
-    ),
+    theme: companionTheme(),
     home: CompanionView(model: widget.viewModel),
   );
 }
