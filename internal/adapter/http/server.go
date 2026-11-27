@@ -101,6 +101,15 @@ func (s *Server) handler() http.Handler {
 		}
 	}))
 	mux.HandleFunc("/api/status", endpoint(http.MethodGet, s.handleStatus))
+	mux.HandleFunc("/api/settings", endpoint(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		settings, err := handuff.ReadSettings(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read Handuff settings")
+			return
+		}
+		writeJSON(w, http.StatusOK, settings)
+	}))
 	mux.HandleFunc("/api/handoff", endpoint(http.MethodPost, s.handleHandoff))
 	mux.HandleFunc("/api/events", endpoint(http.MethodGet, s.handleSSE))
 	mux.HandleFunc("/api/checkpoints", s.handleCheckpoints)
@@ -233,7 +242,7 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.OmitDiff = input.IncludeDiff != nil && !*input.IncludeDiff
-	req.IncludeDiff = !req.OmitDiff
+	req.IncludeDiff = input.IncludeDiff != nil && *input.IncludeDiff
 	dir, ok := workspace(w, req.WorkspaceDir)
 	if !ok {
 		return

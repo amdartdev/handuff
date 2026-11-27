@@ -97,14 +97,18 @@ func LocalUsageStore() (*UsageStore, error) {
 }
 
 func (s *UsageStore) open(write bool) (*sql.DB, error) {
-	path := filepath.ToSlash(s.path)
+	return openLocalSQLite(s.path, write)
+}
+
+func openLocalSQLite(filename string, write bool) (*sql.DB, error) {
+	path := filepath.ToSlash(filename)
 	mode := "ro"
 	if write {
 		mode = "rwc"
-		if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
 			return nil, err
 		}
-		file, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY, 0600)
+		file, err := os.OpenFile(filename, os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
 			return nil, err
 		}

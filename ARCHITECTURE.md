@@ -64,6 +64,12 @@ Any web-based UI (React, Svelte, Vue, Electron, or Tauri) connects to Handuff ru
 
 The workspace defaults to the daemon's working directory. HTTP access is loopback-only, and browser requests must use the same origin as the daemon. API errors use an `error` string in a JSON object.
 
+### Shared settings
+
+`GET /api/settings` and `handuff settings --json` return the stored overrides for `target_agent`, `workflow`, `include_diff`, and `record_usage`. A null field uses the entry point's built-in default. Send a partial JSON object on stdin to `handuff settings --apply --json`. Omitted fields keep their values, null clears a field, and false is an explicit override. Use `handuff settings --reset --json` to clear all overrides.
+
+Explicit request fields or CLI flags take precedence over saved preferences. Use `--include-diff=false` to omit a patch, or `handuff serve --record-usage=false` to override saved recording for that daemon. Handoff requests read preferences when they run. Recording preferences take effect when a daemon starts.
+
 ### Usage history for custom frontends
 
 `GET /api/usage/history` and `handuff usage --json` share a response schema. The daemon scopes history to its startup directory, and the CLI uses its working directory. Launch with `handuff serve --record-usage` to record locally without a browser. A first scan starts immediately, with subsequent scans about every 15 seconds. Read-only queries leave the local store untouched. The database is `handuff/usage.sqlite` under the user configuration directory.

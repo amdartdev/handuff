@@ -137,7 +137,14 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 	if req == nil || req.MaxDiffLines < 0 {
 		return nil, errors.New("expected a handoff request with a non-negative diff line limit")
 	}
+	settings, err := ReadSettings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read Handuff settings: %w", err)
+	}
 	workflow := req.Workflow
+	if workflow == "" && settings.Workflow != nil {
+		workflow = *settings.Workflow
+	}
 	if err := workflow.Validate(); err != nil {
 		return nil, err
 	}
@@ -145,6 +152,9 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 		workflow = WorkflowGeneral
 	}
 	target := req.TargetAgent
+	if target == "" && settings.TargetAgent != nil {
+		target = *settings.TargetAgent
+	}
 	if target == "" {
 		target = "codex"
 	}
@@ -152,7 +162,11 @@ func (s *DefaultService) GenerateHandoff(ctx context.Context, req *HandoffReques
 	if err != nil {
 		return nil, err
 	}
-	state, hName, err := s.harvestActive(ctx, dir, !req.OmitDiff)
+	includeDiff := !req.OmitDiff
+	if !req.IncludeDiff && !req.OmitDiff && settings.IncludeDiff != nil {
+		includeDiff = *settings.IncludeDiff
+	}
+	state, hName, err := s.harvestActive(ctx, dir, includeDiff)
 	if err != nil {
 		return nil, err
 	}

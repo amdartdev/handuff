@@ -84,7 +84,7 @@ type HandoffRequest struct {
 	Workflow     HandoffWorkflow `json:"workflow,omitempty"`
 	WorkspaceDir string          `json:"workspace_dir"`
 	TargetAgent  string          `json:"target_agent"` // e.g. "codex", "claude", "cursor"
-	IncludeDiff  bool            `json:"include_diff"` // Legacy field. Go callers include the diff by default.
+	IncludeDiff  bool            `json:"include_diff"` // Explicitly include a diff despite saved defaults.
 	OmitDiff     bool            `json:"-"`            // Go callers can opt out explicitly.
 	MaxDiffLines int             `json:"max_diff_lines"`
 }

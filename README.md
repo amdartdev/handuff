@@ -59,6 +59,8 @@ Quota alerts warn at 80% and become critical at 90% of an observed window. Expir
 
 Run `handuff serve` from your project and open the printed loopback URL for the workspace dashboard. It shows the active session, Git branch, and available usage. Choose a receiving agent and whether to include the Git diff, then generate and copy the Markdown preview. Use `handuff serve --port 4322` to select another port. The dashboard is bundled with the executable.
 
+The Windows desktop companion adds an opt-in floating menu over linked agent windows. The main window stays available from the tray when closed. Its Settings screen manages shared defaults for the receiving agent, workflow, Git diff, and usage recording. See [Windows companion setup](desktop/README.md).
+
 Choose **Continue implementation**, **Review changes**, or **Investigate a failure** when you want the brief to give the receiving agent a specific task. The CLI accepts the same workflows as `--workflow continue`, `--workflow review`, and `--workflow investigate`. For example, run `handuff --target cursor --workflow review --print`. The default is a general handoff.
 
 To keep a brief for later, generate a preview, enter a checkpoint name, and select **Save checkpoint**. Reopen it under **Saved checkpoints**, even after the source session ends. Handuff shows the branch, commit, and capture time and tells you if the current branch or commit differs. Checkpoints are stored as local JSON under `handuff/checkpoints` in your user configuration directory. A saved checkpoint includes the exact preview, including any Git diff you chose to include.

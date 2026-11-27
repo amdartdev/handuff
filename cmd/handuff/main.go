@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +20,10 @@ import (
 func main() {
 	cli := flag.NewFlagSet("handuff", flag.ExitOnError)
 	targetFlag := cli.String("target", "", "Receiving agent (default: codex for handoff, automatic for tray)")
-	workflowFlag := cli.String("workflow", "general", "Handoff workflow: general, continue, review, or investigate")
+	workflowFlag := cli.String("workflow", "", "Handoff workflow: general, continue, review, or investigate")
+	includeDiff := cli.Bool("include-diff", true, "Include a Git diff in the handoff")
+	apply := cli.Bool("apply", false, "Apply settings from a JSON object on stdin")
+	reset := cli.Bool("reset", false, "Clear all saved Handuff defaults")
 	printFlag := cli.Bool("print", false, "Print handoff brief to stdout instead of copying to clipboard")
 	cli.BoolVar(printFlag, "p", false, "Alias for --print")
 	jsonFlag := cli.Bool("json", false, "Output results in JSON format (ideal for UI wrappers)")
@@ -31,7 +36,7 @@ func main() {
 	limit := cli.Int("limit", 0, "Maximum usage observations per page (default 200)")
 	beforeID := cli.Int64("before-id", 0, "Usage history cursor from next_before_id")
 	cli.Usage = func() {
-		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|serve|tray|usage]")
+		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|serve|tray|usage|settings]")
 		cli.PrintDefaults()
 	}
 	_ = cli.Parse(os.Args[1:])
@@ -59,15 +64,18 @@ func main() {
 		os.Exit(2)
 	}
 	allowed := map[string][]string{
-		"": {"target", "workflow", "print", "p", "json", "out"}, "workspace": {"json"}, "status": {"json"},
+		"": {"target", "workflow", "include-diff", "print", "p", "json", "out"}, "workspace": {"json"}, "status": {"json"},
 		"serve": {"port", "record-usage"}, "tray": {"target"},
-		"usage": {"agent", "from", "to", "limit", "before-id", "json"},
+		"usage":    {"agent", "from", "to", "limit", "before-id", "json"},
+		"settings": {"apply", "reset", "json"},
 	}
 	flags, known := allowed[command]
 	if !known {
 		usageError(fmt.Sprintf("unknown command %q", command))
 	}
+	provided := make(map[string]bool)
 	cli.Visit(func(f *flag.Flag) {
+		provided[f.Name] = true
 		if !slices.Contains(flags, f.Name) {
 			name := command
 			if name == "" {
@@ -99,11 +107,29 @@ func main() {
 
 		case "serve":
 			server := httpadapter.NewServer(svc, *portFlag)
+			if !provided["record-usage"] {
+				settings, err := handuff.ReadSettings(context.Background())
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "Could not read usage preference:", err)
+				} else if settings.RecordUsage != nil {
+					*recordUsage = *settings.RecordUsage
+				}
+			}
 			if *recordUsage {
 				server.EnableUsageRecording()
 			}
 			if err := server.Start(); err != nil {
 				fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+
+		case "settings":
+			if *apply && *reset {
+				usageError("--apply and --reset are mutually exclusive")
+			}
+			if err := runSettings(*apply, *reset); err != nil {
+				_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
 				os.Exit(1)
 			}
 			return
@@ -147,25 +173,45 @@ func main() {
 	}
 
 	target := *targetFlag
-	if target == "" {
-		target = "codex"
-	}
 	workflow := handuff.HandoffWorkflow(*workflowFlag)
 	if err := workflow.Validate(); err != nil {
 		usageError(err.Error())
 	}
-	runHandoff(svc, cwd, target, workflow, *printFlag, *jsonFlag, *outFlag)
+	runHandoff(svc, &handuff.HandoffRequest{WorkspaceDir: cwd, TargetAgent: target, Workflow: workflow,
+		IncludeDiff: provided["include-diff"] && *includeDiff, OmitDiff: provided["include-diff"] && !*includeDiff},
+		*printFlag, *jsonFlag, *outFlag)
 }
 
-func runHandoff(svc handuff.Service, cwd, targetAgent string, workflow handuff.HandoffWorkflow, printToStdout, jsonOutput bool, outFile string) {
+func runSettings(apply, reset bool) error {
 	ctx := context.Background()
-	req := &handuff.HandoffRequest{
-		WorkspaceDir: cwd,
-		TargetAgent:  targetAgent,
-		Workflow:     workflow,
+	var settings handuff.Settings
+	var err error
+	if apply || reset {
+		var patch map[string]json.RawMessage
+		if apply {
+			raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, 16385))
+			if readErr != nil {
+				return readErr
+			}
+			if len(raw) > 16384 {
+				return errors.New("settings input exceeds 16 KiB")
+			}
+			if err := json.Unmarshal(raw, &patch); err != nil {
+				return err
+			}
+		}
+		settings, err = handuff.ApplySettings(ctx, patch, reset)
+	} else {
+		settings, err = handuff.ReadSettings(ctx)
 	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(settings)
+}
 
-	res, err := svc.GenerateHandoff(ctx, req)
+func runHandoff(svc handuff.Service, req *handuff.HandoffRequest, printToStdout, jsonOutput bool, outFile string) {
+	res, err := svc.GenerateHandoff(context.Background(), req)
 	if err != nil {
 		if jsonOutput {
 			json.NewEncoder(os.Stderr).Encode(map[string]string{"error": err.Error()})
@@ -205,7 +251,7 @@ func runHandoff(svc handuff.Service, cwd, targetAgent string, workflow handuff.H
 	}
 
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-	fmt.Printf("🎉 Handuff complete! Ready for %s.\n", targetAgent)
+	fmt.Printf("🎉 Handuff complete! Ready for %s.\n", res.TargetAgent)
 	fmt.Printf("• Workspace: %s\n", res.Session.Workspace)
 	fmt.Printf("• Source: %s\n", res.SourceHarness)
 	fmt.Printf("• Estimated brief tokens: %d\n", res.TokenEstimate)

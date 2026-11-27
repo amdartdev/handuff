@@ -12,6 +12,14 @@ let generating = false;
 let opening = false;
 let saving = false;
 let handoffResult = null;
+const manualHandoffChoices = new Set();
+
+function applyHandoffSettings(settings) {
+  if (!session) return;
+  if (!manualHandoffChoices.has("target")) byID("target").value = settings.target_agent ?? alternateAgents[session.harness] ?? "codex";
+  if (!manualHandoffChoices.has("workflow")) byID("workflow").value = settings.workflow ?? "general";
+  if (!manualHandoffChoices.has("diff")) byID("diff").checked = settings.include_diff ?? true;
+}
 
 function showDate(value) {
   const date = new Date(value);
@@ -120,8 +128,11 @@ async function refresh() {
     const health = await request("/health");
     byID("workspace").textContent = health.workspace;
     connection("online", "Daemon connected");
-    const status = await request("/api/status");
+    const [status, settings] = await Promise.all([
+      request("/api/status"), request("/api/settings").catch(() => null),
+    ]);
     renderStatus(status);
+    if (!generating && settings) applyHandoffSettings(settings);
     if (session) {
       notice("");
     } else if (status.agents?.some((agent) => agent.result === "scan_unavailable")) {
@@ -157,7 +168,8 @@ window.setInterval(refresh, 15000);
 refresh();
 loadCheckpoints();
 
-byID("handoff").addEventListener("change", () => {
+byID("handoff").addEventListener("change", (event) => {
+  manualHandoffChoices.add(event.target.id);
   handoffResult = null;
   byID("save-brief").disabled = true;
   preview.value = "";
@@ -179,6 +191,9 @@ byID("handoff").addEventListener("submit", async (event) => {
   preview.value = "";
   note.textContent = "Generating preview…";
   try {
+    const settings = await request("/api/settings");
+    if (!session) throw new Error("The active session is unavailable.");
+    applyHandoffSettings(settings);
     const result = await request("/api/handoff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
