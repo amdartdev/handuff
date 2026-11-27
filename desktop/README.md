@@ -9,6 +9,15 @@ Run the companion from the packaged release directory with handuff.exe next to h
 
 The settings screen shares handoff and recording defaults with the standalone CLI. The floating companion setting belongs to the Windows app, and tray pause is temporary. The companion runs per-workspace loopback daemons and stops its own processes when it quits.
 
+## Architecture
+
+- `lib/main.dart` composes the app and injects its dependencies.
+- `lib/ui` contains the views and the companion view model. Widgets render state and send user actions to the view model. The view model coordinates settings, selected windows, and handoff commands.
+- `lib/model` holds immutable values for preferences, windows, handoffs, and quota. `lib/data` maps the CLI and HTTP payloads to those values and owns the workspace daemon lifecycle.
+- `lib/platform` wraps native Windows events, clipboard, and process supervision behind an injected interface. The Win32 tray and overlay remain in the Windows runner.
+
+View-model tests use fake repositories and platforms. Widget tests exercise the settings flow, and decoder tests cover the status payload. This follows [Flutter's app architecture recommendations](https://docs.flutter.dev/app-architecture/recommendations).
+
 ## Build a Windows test package
 
 From the repository root in PowerShell:

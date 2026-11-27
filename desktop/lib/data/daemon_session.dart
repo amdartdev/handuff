@@ -2,89 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
+import '../model/companion_models.dart';
+import 'handuff_repository.dart';
+import 'wire_codec.dart';
 
-const native = MethodChannel('handuff/windows');
+typedef ProcessSupervisor = Future<bool> Function(int pid);
 
-typedef Json = Map<String, dynamic>;
-
-class HanduffClient {
-  HanduffClient(this.executable);
-  final String executable;
-  final _daemons = <String, Future<WorkspaceDaemon>>{};
-
-  Future<Json> settings({Json? patch, bool reset = false}) async {
-    final process = await Process.start(executable, [
-      'settings',
-      '--json',
-      if (patch != null) '--apply',
-      if (reset) '--reset',
-    ]);
-    final output = process.stdout.transform(utf8.decoder).join();
-    final errors = process.stderr.transform(utf8.decoder).join();
-    try {
-      if (patch != null) process.stdin.write(jsonEncode(patch));
-      await process.stdin.close();
-      final code = await process.exitCode.timeout(const Duration(seconds: 15));
-      if (code != 0) throw StateError((await errors).trim());
-      return jsonDecode(await output) as Json;
-    } catch (_) {
-      process.kill();
-      rethrow;
-    }
-  }
-
-  Future<WorkspaceDaemon> workspace(String directory) {
-    final key = Directory(directory).absolute.path.toLowerCase();
-    final existing = _daemons[key];
-    if (existing != null) return existing;
-    late final Future<WorkspaceDaemon> starting;
-    void forget() {
-      if (identical(_daemons[key], starting)) _daemons.remove(key);
-    }
-
-    starting = () async {
-      try {
-        return await WorkspaceDaemon.start(executable, directory, forget);
-      } catch (_) {
-        forget();
-        rethrow;
-      }
-    }();
-    _daemons[key] = starting;
-    return starting;
-  }
-
-  Future<void> stopAll() async {
-    final daemons = _daemons.values.toList();
-    _daemons.clear();
-    await Future.wait(
-      daemons.map((start) async {
-        try {
-          await (await start).close();
-        } catch (_) {
-          // A failed startup already disposed its process.
-        }
-      }),
-    );
-  }
-
-  Future<void> restartAll() async {
-    final directories = <String>[];
-    for (final pending in _daemons.values.toList()) {
-      try {
-        directories.add((await pending).directory);
-      } catch (_) {
-        // Startup failures are already reported to the requesting view.
-      }
-    }
-    await stopAll();
-    await Future.wait(directories.map(workspace));
-  }
-}
-
-class WorkspaceDaemon {
-  WorkspaceDaemon._(this.process, this.url, this.directory);
+class DaemonSession implements WorkspaceSession {
+  DaemonSession._(this.process, this.url, this.directory);
 
   final Process process;
   final Uri url;
@@ -95,11 +20,13 @@ class WorkspaceDaemon {
   final _events = StreamController<void>.broadcast();
   bool _closed = false;
 
+  @override
   Stream<void> get changes => _events.stream;
 
-  static Future<WorkspaceDaemon> start(
+  static Future<DaemonSession> start(
     String executable,
     String directory,
+    ProcessSupervisor superviseProcess,
     void Function() ended,
   ) async {
     final process = await Process.start(executable, [
@@ -132,18 +59,18 @@ class WorkspaceDaemon {
           },
         );
     final errors = process.stderr.drain<void>();
-    WorkspaceDaemon? daemon;
+    DaemonSession? daemon;
     try {
-      final owned = await native.invokeMethod<bool>('ownProcess', process.pid);
-      if (owned != true) {
+      final owned = await superviseProcess(process.pid);
+      if (!owned) {
         throw StateError('Windows could not supervise the Handuff daemon.');
       }
-      daemon = WorkspaceDaemon._(
+      daemon = DaemonSession._(
         process,
         await address.future.timeout(const Duration(seconds: 8)),
         directory,
       );
-      final health = await daemon.request('/health');
+      final health = await daemon._request('/health');
       final resolved = health['workspace'] as String;
       if (Directory(resolved).absolute.path.toLowerCase() !=
           Directory(directory).absolute.path.toLowerCase()) {
@@ -168,11 +95,12 @@ class WorkspaceDaemon {
     }
   }
 
-  Future<Json> request(String path, {Json? body}) async {
+  Future<Json> _request(String path, {Json? body}) async {
     final req = await _http.openUrl(
       body == null ? 'GET' : 'POST',
       url.resolve(path),
     );
+    req.followRedirects = false;
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
@@ -196,20 +124,37 @@ class WorkspaceDaemon {
     return data;
   }
 
-  Future<Json> handoff(String source, Json options) async {
-    final status = await request('/api/status');
-    if ((status['active_session'] as Json?)?['harness'] != source) {
+  @override
+  Future<WorkspaceStatus> status() async {
+    final data = await _request('/api/status');
+    return decodeWorkspaceStatus(data);
+  }
+
+  @override
+  Future<Handoff> handoff(Agent source, HandoffOptions options) async {
+    final snapshot = await status();
+    if (snapshot.active != source) {
       throw StateError(
         'The linked agent is not active in this workspace. Check the linked window and try again.',
       );
     }
-    final brief = await request('/api/handoff', body: options);
-    if (brief['source_harness'] != source) {
+    final brief = await _request(
+      '/api/handoff',
+      body: {
+        'target_agent': options.target.name,
+        'workflow': options.workflow.id,
+        'include_diff': options.includeDiff,
+      },
+    );
+    if (Agent.parse(brief['source_harness']) != source) {
       throw StateError(
         'The active agent changed before the handoff was ready. Try again.',
       );
     }
-    return brief;
+    return Handoff(
+      markdown: brief['brief_markdown'] as String,
+      target: brief['target_agent'] as String,
+    );
   }
 
   Future<void> _watch() async {

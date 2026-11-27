@@ -1,37 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:handuff_desktop/handuff_client.dart';
-import 'package:handuff_desktop/main.dart';
+import 'package:handuff_desktop/ui/companion_app.dart';
+import 'package:handuff_desktop/ui/companion_view_model.dart';
 
-class MemoryClient extends HanduffClient {
-  MemoryClient() : super('test');
-  Json saved = {};
-  @override
-  Future<Json> settings({Json? patch, bool reset = false}) async {
-    if (reset) saved.clear();
-    if (patch != null) saved.addAll(patch);
-    return Map.of(saved);
-  }
-}
+import 'test_fakes.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  testWidgets('Settings persist choices through the backend client and reset', (
+  testWidgets('Settings and reset flow through injected dependencies', (
     tester,
   ) async {
-    final client = MemoryClient();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      native,
-      (call) async => switch (call.method) {
-        'savedEnabled' => false,
-        'windows' => <Object>[],
-        _ => null,
-      },
+    final repository = TestRepository();
+    final platform = TestPlatform('.');
+    addTearDown(platform.messages.close);
+    addTearDown(repository.session.events.close);
+    await tester.pumpWidget(
+      CompanionApp(viewModel: CompanionViewModel(repository, platform)),
     );
-    await tester.pumpWidget(HanduffApp(client: client));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -39,12 +23,12 @@ void main() {
       find.widgetWithText(SwitchListTile, 'Record usage history'),
     );
     await tester.pumpAndSettle();
-    expect(client.saved['record_usage'], true);
+    expect(repository.preferences.recordUsage, true);
+    expect(repository.restarts, 1);
     await tester.ensureVisible(find.text('Reset Handuff defaults'));
     await tester.tap(find.text('Reset Handuff defaults'));
     await tester.pumpAndSettle();
-    expect(client.saved, isEmpty);
+    expect(repository.preferences.recordUsage, isNull);
     expect(find.text('Defaults restored.'), findsOneWidget);
-    messenger.setMockMethodCallHandler(native, null);
   });
 }
