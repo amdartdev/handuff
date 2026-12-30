@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"strings"
 
 	"handuff/pkg/handuff"
 )
@@ -15,14 +14,14 @@ func resolveTrayTarget(target string, status *handuff.SessionStatus) string {
 		return *settings.TargetAgent
 	}
 	if status != nil && status.ActiveSession != nil {
-		switch strings.ToLower(status.ActiveSession.Harness) {
-		case "codex":
-			return "antigravity"
-		case "claude":
-			return "cursor"
-		case "cursor":
-			return "claude"
-		}
+		return handuff.DefaultAlternateProvider(status.ActiveSession.Harness)
 	}
 	return "codex"
+}
+
+func trayProviderLabel(id string) string {
+	if info, ok := handuff.LookupProvider(id); ok && info.DisplayName != "" {
+		return info.DisplayName
+	}
+	return id
 }

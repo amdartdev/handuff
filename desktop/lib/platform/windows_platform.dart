@@ -79,7 +79,7 @@ class WindowsPlatform implements DesktopPlatform {
     final id = await _channel.invokeMethod<int>('link', {
       'handle': window.handle,
       'pid': window.processId,
-      'agent': window.agent.name,
+      'agent': window.agent.id,
       'workspace': directory,
     });
     if (id == null) throw StateError('Windows did not confirm the link.');

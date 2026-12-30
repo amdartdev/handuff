@@ -6,7 +6,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+func init() {
+	Register(ProviderRegistration{
+		Descriptor: ProviderDescriptor{
+			ID:                "claude",
+			DisplayName:       "Claude Code",
+			Kind:              "cli",
+			DefaultAlternate:  "cursor",
+			TokenSource:       "transcript_message_usage",
+			StorageFormat:     "jsonl",
+			EnvOverrides:      []string{"CLAUDE_CONFIG_DIR"},
+			WindowExecutables: []string{"claude.exe", "wt.exe", "windowsterminal.exe", "alacritty.exe"},
+			Capabilities: ProviderCapabilities{
+				SessionHistory: true,
+				TokenUsage:     true,
+				ErrorTracking:  true,
+			},
+		},
+		New: func() Harvester { return ClaudeHarvester{} },
+	})
+}
 
 type ClaudeHarvester struct{}
 
@@ -95,6 +117,7 @@ func readClaudeSession(ctx context.Context, path string, state *SessionState) er
 	return readJSONLines(ctx, path, func(line []byte) bool {
 		var record struct {
 			Type        string `json:"type"`
+			Timestamp   string `json:"timestamp"`
 			CWD         string `json:"cwd"`
 			IsSidechain bool   `json:"isSidechain"`
 			IsMeta      bool   `json:"isMeta"`
@@ -131,6 +154,9 @@ func readClaudeSession(ctx context.Context, path string, state *SessionState) er
 			if id := record.Message.ID; total > usageByMessage[id] {
 				state.TokensBurned += total - usageByMessage[id]
 				usageByMessage[id] = total
+				if ts, err := time.Parse(time.RFC3339Nano, record.Timestamp); err == nil {
+					state.TokenObservedAt = ts.UTC()
+				}
 			}
 			return true
 		}

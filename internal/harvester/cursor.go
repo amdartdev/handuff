@@ -7,10 +7,27 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
+
+func init() {
+	Register(ProviderRegistration{
+		Descriptor: ProviderDescriptor{
+			ID:                "cursor",
+			DisplayName:       "Cursor",
+			Kind:              "ide",
+			DefaultAlternate:  "claude",
+			StorageFormat:     "sqlite",
+			EnvOverrides:      []string{"HANDUFF_CURSOR_USER_DIR"},
+			WindowExecutables: []string{"cursor.exe"},
+			Capabilities: ProviderCapabilities{
+				SessionHistory: true,
+			},
+		},
+		New: func() Harvester { return CursorHarvester{} },
+	})
+}
 
 type CursorHarvester struct{}
 
@@ -71,7 +88,7 @@ func (h CursorHarvester) Harvest(ctx context.Context, workspaceDir string) (*Ses
 			}
 			continue
 		}
-		if !cursorWorkspaceMatches(metadata, workspaceDir) {
+		if !vscodeWorkspaceMatches(metadata, workspaceDir) {
 			continue
 		}
 		workspace, err := openSessionDB(filepath.Join(dir, "state.vscdb"))
@@ -92,46 +109,6 @@ func (h CursorHarvester) Harvest(ctx context.Context, workspaceDir string) (*Ses
 		return nil, ErrNoSession
 	}
 	return latest, nil
-}
-
-func cursorWorkspaceMatches(metadata []byte, workspaceDir string) bool {
-	var record struct {
-		Folder    string `json:"folder"`
-		Workspace string `json:"workspace"`
-	}
-	if json.Unmarshal(metadata, &record) != nil {
-		return false
-	}
-	if workspaceMatches(fileURIPath(record.Folder), workspaceDir) {
-		return true
-	}
-	path := fileURIPath(record.Workspace)
-	if path == "" || !strings.EqualFold(filepath.Ext(path), ".code-workspace") {
-		return false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var config struct {
-		Folders []struct{ Path, URI string }
-	}
-	if json.Unmarshal(data, &config) != nil {
-		return false
-	}
-	for _, folder := range config.Folders {
-		root := fileURIPath(folder.URI)
-		if folder.Path != "" {
-			root = folder.Path
-			if !filepath.IsAbs(root) && (runtime.GOOS != "windows" || filepath.VolumeName(root) == "") {
-				root = filepath.Join(filepath.Dir(path), root)
-			}
-		}
-		if workspaceMatches(root, workspaceDir) {
-			return true
-		}
-	}
-	return false
 }
 
 func readCursorWorkspace(ctx context.Context, workspace, global *sql.DB, workspaceDir string, latest *SessionState) (*SessionState, error) {

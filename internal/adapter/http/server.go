@@ -101,6 +101,9 @@ func (s *Server) handler() http.Handler {
 		}
 	}))
 	mux.HandleFunc("/api/status", endpoint(http.MethodGet, s.handleStatus))
+	mux.HandleFunc("/api/providers", endpoint(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, handuff.SupportedProviders())
+	}))
 	mux.HandleFunc("/api/settings", endpoint(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		settings, err := handuff.ReadSettings(r.Context())

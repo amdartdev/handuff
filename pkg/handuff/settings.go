@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Settings stores only explicitly selected preferences. Null clears an override.
@@ -129,10 +130,8 @@ func updateSettings(settings *Settings, patch map[string]json.RawMessage) error 
 		}
 	}
 	if target := settings.TargetAgent; target != nil {
-		switch *target {
-		case "antigravity", "claude", "codex", "cursor":
-		default:
-			return errors.New("target_agent must be antigravity, claude, codex, cursor, or null")
+		if !IsKnownProvider(*target) {
+			return fmt.Errorf("target_agent must be one of %s, or null", strings.Join(SupportedProviderIDs(), ", "))
 		}
 	}
 	if workflow := settings.Workflow; workflow != nil {

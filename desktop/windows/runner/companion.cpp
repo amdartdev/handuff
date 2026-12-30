@@ -57,10 +57,13 @@ std::string AgentForWindow(HWND window) {
                  [](wchar_t character) { return static_cast<wchar_t>(std::towlower(character)); });
   if (executable == L"codex.exe") return "codex";
   if (executable == L"cursor.exe") return "cursor";
+  if (executable == L"code.exe" || executable == L"code - insiders.exe") return "copilot";
   if (executable == L"antigravity.exe" || executable == L"antigravity ide.exe") return "antigravity";
-  if (executable == L"windowsterminal.exe" || executable == L"conhost.exe" ||
-      executable == L"openconsole.exe" || executable == L"wezterm-gui.exe" ||
-      executable == L"alacritty.exe") return "claude";
+  if (executable == L"gemini.exe") return "gemini-cli";
+  if (executable == L"opencode.exe") return "opencode";
+  if (executable == L"claude.exe" || executable == L"windowsterminal.exe" ||
+      executable == L"conhost.exe" || executable == L"openconsole.exe" ||
+      executable == L"wezterm-gui.exe" || executable == L"alacritty.exe") return "claude";
   return {};
 }
 

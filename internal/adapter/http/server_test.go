@@ -44,6 +44,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/dashboard.js", "", "", 200, "/api/handoff"},
 		{"GET", "/missing", "", "", 404, "404"},
 		{"GET", "/health", "", "http://127.0.0.1:4321", 200, "workspace"},
+		{"GET", "/api/providers", "", "", 200, "gemini-cli"},
+		{"POST", "/api/providers", "", "", 405, "method not allowed"},
 		{"GET", "/api/status?dir=fixture", "", "", 200, "fixture"},
 		{"GET", "/api/status", "", "https://example.invalid", 403, "cross-origin"},
 		{"POST", "/api/status", "", "", 405, "method not allowed"},

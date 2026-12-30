@@ -56,6 +56,7 @@ Handuff is architected around **Hexagonal / Ports & Adapters Architecture**. The
 Any web-based UI (React, Svelte, Vue, Electron, or Tauri) connects to Handuff running as a lightweight local daemon on `127.0.0.1:4321`:
 
 - `GET /` serves the embedded workspace dashboard. `GET /health` returns daemon health and its default workspace.
+- `GET /api/providers` returns the registered AI provider descriptors (`id`, `display_name`, `kind`, `default_alternate`, `storage_format`, `env_overrides`, `capabilities`). The CLI exposes the same list via `handuff providers --json`. See [docs/CONTRIBUTING_PROVIDERS.md](docs/CONTRIBUTING_PROVIDERS.md) to add a new provider.
 - `GET /api/status?dir=<workspacePath>` returns the resolved `workspace`, active session, Git status, and an `agents` array. It shares the schema of `handuff status --json`.
 - `POST /api/handoff` accepts a JSON object such as `{"workspace_dir":"...","target_agent":"codex"}` and returns the generated brief. The default includes a bounded Git diff. Set `include_diff` to false to omit it or `max_diff_lines` to a positive integer to further cap it. Request bodies are limited to 16 KiB.
   Set `workflow` to `general`, `continue`, `review`, or `investigate`. Omitting it selects `general`. The response echoes the selected workflow and an unsupported ID returns HTTP 400. CLI clients use `--workflow` with the same IDs and can read the result through `--json`.

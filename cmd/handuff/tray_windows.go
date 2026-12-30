@@ -40,12 +40,14 @@ const (
 	niifWarning       = 2
 	niifError         = 3
 	mfGrayed          = 1
+	mfPopup           = 0x10
 	mfSeparator       = 0x800
 	tpmRightButton    = 2
 	tpmNoNotify       = 0x80
 	tpmReturnCmd      = 0x100
 	copyCommand       = 1
 	exitCommand       = 2
+	copyProviderBase  = 100
 )
 
 var (
@@ -389,11 +391,13 @@ func (app *trayApp) showMenu(hwnd, coordinates uintptr) {
 	}
 	defer destroyMenu.Call(handle)
 	active := "Checking session…"
+	activeHarness := ""
 	status := app.status.Load()
 	if status != nil {
 		active = "No matching session"
 		if status.ActiveSession != nil {
-			active = status.ActiveSession.Harness
+			activeHarness = status.ActiveSession.Harness
+			active = trayProviderLabel(activeHarness)
 		}
 	}
 	addTrayItem(handle, mfGrayed, 0, "Workspace: "+filepath.Base(app.workspace))
@@ -410,16 +414,31 @@ func (app *trayApp) showMenu(hwnd, coordinates uintptr) {
 		}
 	}
 	addTrayItem(handle, mfSeparator, 0, "")
+	providers := handuff.SupportedProviders()
 	if app.copying.Load() {
 		addTrayItem(handle, mfGrayed, copyCommand, "Preparing handoff…")
 	} else {
 		target := app.resolveTarget()
+		targetLabel := trayProviderLabel(target)
 		if app.target != "" {
-			addTrayItem(handle, 0, copyCommand, "Copy handoff for "+app.target)
+			addTrayItem(handle, 0, copyCommand, "Copy handoff for "+targetLabel)
 		} else {
-			addTrayItem(handle, 0, copyCommand, "Copy handoff (➔ "+target+")")
+			addTrayItem(handle, 0, copyCommand, "Copy handoff (➔ "+targetLabel+")")
+		}
+		if len(providers) > 0 {
+			if submenu, _, _ := createPopupMenu.Call(); submenu != 0 {
+				for i, p := range providers {
+					label := p.DisplayName
+					if p.ID == activeHarness {
+						label += " (active)"
+					}
+					addTrayItem(submenu, 0, uintptr(copyProviderBase+i), label)
+				}
+				addTrayItem(handle, mfPopup, submenu, "Copy handoff to")
+			}
 		}
 	}
+	addTrayItem(handle, mfSeparator, 0, "")
 	addTrayItem(handle, 0, exitCommand, "Exit")
 	point := trayPoint{int32(int16(coordinates)), int32(int16(coordinates >> 16))}
 	if (point == trayPoint{}) || (point.X == -1 && point.Y == -1) {
@@ -428,10 +447,12 @@ func (app *trayApp) showMenu(hwnd, coordinates uintptr) {
 	setForegroundWindow.Call(hwnd)
 	selected, _, _ := trackPopupMenu.Call(handle, tpmRightButton|tpmNoNotify|tpmReturnCmd, uintptr(point.X), uintptr(point.Y), 0, hwnd, 0)
 	postMessage.Call(hwnd, wmNull, 0, 0)
-	switch selected {
-	case copyCommand:
-		app.copyHandoff()
-	case exitCommand:
+	switch {
+	case selected == copyCommand:
+		app.copyHandoff(app.resolveTarget())
+	case selected >= copyProviderBase && int(selected-copyProviderBase) < len(providers):
+		app.copyHandoff(providers[selected-copyProviderBase].ID)
+	case selected == exitCommand:
 		app.stop()
 	}
 }
@@ -460,11 +481,13 @@ func (app *trayApp) resolveTarget() string {
 	return resolveTrayTarget(app.target, app.status.Load())
 }
 
-func (app *trayApp) copyHandoff() {
+func (app *trayApp) copyHandoff(target string) {
 	if !app.copying.CompareAndSwap(false, true) {
 		return
 	}
-	target := app.resolveTarget()
+	if target == "" {
+		target = app.resolveTarget()
+	}
 	go func() {
 		defer app.copying.Store(false)
 		result, err := app.service.GenerateHandoff(context.Background(), &handuff.HandoffRequest{
@@ -475,7 +498,7 @@ func (app *trayApp) copyHandoff() {
 		}
 		data := app.iconData()
 		data.Flags, data.InfoFlags = nifInfo, niifInfo
-		title, detail := "Handoff copied", "Paste the brief into your next agent's chat."
+		title, detail := "Handoff copied for "+trayProviderLabel(target), "Paste the brief into your next agent's chat."
 		if err != nil {
 			data.InfoFlags = niifError
 			title, detail = "Could not copy handoff", err.Error()

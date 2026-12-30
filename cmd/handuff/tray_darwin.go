@@ -87,7 +87,7 @@ func handuffMenuStatus(handle C.uintptr_t) *C.char {
 	case status.ActiveSession == nil:
 		rows = append(rows, "No matching session")
 	default:
-		rows = append(rows, "Active agent: "+status.ActiveSession.Harness)
+		rows = append(rows, "Active agent: "+trayProviderLabel(status.ActiveSession.Harness))
 		if status.ActiveSession.TokenBurn > 0 {
 			rows = append(rows, fmt.Sprintf("Session tokens: %d", status.ActiveSession.TokenBurn))
 		}
@@ -139,4 +139,23 @@ func handuffMenuCopy(handle C.uintptr_t, target *C.char) {
 func handuffMenuTarget(handle C.uintptr_t) *C.char {
 	app := cgo.Handle(handle).Value().(*macTray)
 	return C.CString(resolveTrayTarget(app.target, app.status.Load()))
+}
+
+//export handuffMenuProviders
+func handuffMenuProviders(handle C.uintptr_t) *C.char {
+	app := cgo.Handle(handle).Value().(*macTray)
+	activeHarness := ""
+	if status := app.status.Load(); status != nil && status.ActiveSession != nil {
+		activeHarness = status.ActiveSession.Harness
+	}
+	providers := handuff.SupportedProviders()
+	rows := make([]string, 0, len(providers))
+	for _, p := range providers {
+		label := p.DisplayName
+		if p.ID == activeHarness {
+			label += " (active)"
+		}
+		rows = append(rows, p.ID+"\t"+label)
+	}
+	return C.CString(strings.Join(rows, "\n"))
 }

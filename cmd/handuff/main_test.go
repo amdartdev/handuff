@@ -40,10 +40,16 @@ func TestHandoffCLI(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("CODEX_HOME", codexHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
 	t.Setenv("HANDUFF_CURSOR_USER_DIR", cursorUser)
+	t.Setenv("HANDUFF_GEMINI_CLI_DIR", filepath.Join(root, "gemini-cli"))
+	t.Setenv("HANDUFF_OPENCODE_DATA_DIR", filepath.Join(root, "opencode"))
+	t.Setenv("HANDUFF_COPILOT_DIR", filepath.Join(root, "copilot"))
+	t.Setenv("HANDUFF_VSCODE_USER_DIR", filepath.Join(root, "vscode"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "unused-gitconfig"))
 
@@ -333,13 +339,18 @@ func TestHandoffCLI(t *testing.T) {
 	}
 	report, summary, err := run(workspace, "status --json")
 	var status handuff.SessionStatus
-	if err != nil || summary != "" || json.Unmarshal([]byte(report), &status) != nil || len(status.Agents) != 4 ||
+	if err != nil || summary != "" || json.Unmarshal([]byte(report), &status) != nil || len(status.Agents) != len(handuff.SupportedProviders()) ||
 		status.Workspace != workspace || status.ActiveSession == nil || status.ActiveSession.Harness != "cursor" {
 		t.Fatalf("expected mixed-agent status, got %v (%s)\n%s", err, summary, report)
 	}
+	fixtureAgents := map[string]bool{"antigravity": true, "claude": true, "codex": true, "cursor": true}
 	for _, agent := range status.Agents {
-		if agent.Result != handuff.AgentMatched || agent.LastActive.IsZero() || agent.Active != (agent.Harness == "cursor") {
-			t.Errorf("unexpected availability for %s: %+v", agent.Harness, agent)
+		if fixtureAgents[agent.Harness] {
+			if agent.Result != handuff.AgentMatched || agent.LastActive.IsZero() || agent.Active != (agent.Harness == "cursor") {
+				t.Errorf("unexpected availability for %s: %+v", agent.Harness, agent)
+			}
+		} else if agent.Result != handuff.AgentNoSession || agent.Active {
+			t.Errorf("expected no_session for unconfigured provider %s: %+v", agent.Harness, agent)
 		}
 		if agent.Harness == "codex" {
 			if len(agent.UsageLimits) != 2 || agent.UsageLimits[0].UsedPercent != 0 || agent.UsageLimits[0].ResetsAt.IsZero() {
@@ -348,6 +359,10 @@ func TestHandoffCLI(t *testing.T) {
 		} else if len(agent.UsageLimits) != 0 {
 			t.Errorf("unexpected quota for %s: %+v", agent.Harness, agent.UsageLimits)
 		}
+	}
+	if out, summary, err := run(workspace, "providers --json"); err != nil || summary != "" ||
+		!strings.Contains(out, `"gemini-cli"`) || !strings.Contains(out, `"opencode"`) || !strings.Contains(out, `"copilot"`) {
+		t.Fatalf("expected providers JSON to include new providers: %v (%s)\n%s", err, summary, out)
 	}
 	if out, summary, err := run(workspace, "status"); err != nil || summary != "" ||
 		!strings.Contains(out, "0.0% used") || !strings.Contains(out, "reset passed, awaiting fresh sample") {
@@ -364,7 +379,7 @@ func TestHandoffCLI(t *testing.T) {
 	}
 	report, summary, err = run(unmatched, "status --json")
 	var empty handuff.SessionStatus
-	if err != nil || summary != "" || json.Unmarshal([]byte(report), &empty) != nil || empty.ActiveSession != nil || len(empty.Agents) != 4 {
+	if err != nil || summary != "" || json.Unmarshal([]byte(report), &empty) != nil || empty.ActiveSession != nil || len(empty.Agents) != len(handuff.SupportedProviders()) {
 		t.Fatalf("expected status without an active session: %v (%s)\n%s", err, summary, report)
 	}
 	for _, agent := range empty.Agents {

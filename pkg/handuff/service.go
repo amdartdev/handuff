@@ -47,14 +47,9 @@ type quotaWarning struct {
 // NewService initializes a new instance of the core Handuff service.
 func NewService() *DefaultService {
 	return &DefaultService{
-		harvesters: []harvester.Harvester{
-			harvester.NewAntigravityHarvester(),
-			harvester.CodexHarvester{},
-			harvester.ClaudeHarvester{},
-			harvester.CursorHarvester{},
-		},
-		subs:    make(map[string][]chan Event),
-		watches: make(map[string]context.CancelFunc),
+		harvesters: harvester.RegisteredHarvesters(),
+		subs:       make(map[string][]chan Event),
+		watches:    make(map[string]context.CancelFunc),
 	}
 }
 

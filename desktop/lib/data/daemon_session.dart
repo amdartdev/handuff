@@ -141,7 +141,7 @@ class DaemonSession implements WorkspaceSession {
     final brief = await _request(
       '/api/handoff',
       body: {
-        'target_agent': options.target.name,
+        'target_agent': options.target.id,
         'workflow': options.workflow.id,
         'include_diff': options.includeDiff,
       },

@@ -19,7 +19,7 @@ class LocalHanduffRepository implements HanduffRepository {
   @override
   Future<Preferences> updatePreference(PreferenceUpdate update) {
     final (key, value) = switch (update.field) {
-      Preference.target => ('target_agent', (update.value as Agent?)?.name),
+      Preference.target => ('target_agent', (update.value as Agent?)?.id),
       Preference.workflow => ('workflow', (update.value as Workflow?)?.id),
       Preference.includeDiff => ('include_diff', update.value),
       Preference.recordUsage => ('record_usage', update.value),

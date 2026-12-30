@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -45,7 +46,19 @@ func fileURIPath(value string) string {
 	return filepath.FromSlash(path)
 }
 
+func stripWindowsExtendedPrefix(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
+	}
+	if strings.HasPrefix(path, `\\?\UNC\`) {
+		return `\\` + strings.TrimPrefix(path, `\\?\UNC\`)
+	}
+	return strings.TrimPrefix(path, `\\?\`)
+}
+
 func sameWorkspace(path, workspace string) bool {
+	path = stripWindowsExtendedPrefix(path)
+	workspace = stripWindowsExtendedPrefix(workspace)
 	if !filepath.IsAbs(path) || !filepath.IsAbs(workspace) {
 		return false
 	}
@@ -57,6 +70,7 @@ func sameWorkspace(path, workspace string) bool {
 }
 
 func findGitRoot(dir string) string {
+	dir = stripWindowsExtendedPrefix(dir)
 	if dir == "" {
 		return ""
 	}
@@ -143,4 +157,46 @@ func appendRecentError(errs []string, message string) []string {
 		errs = errs[1:]
 	}
 	return append(errs, message)
+}
+
+// vscodeWorkspaceMatches checks whether a VS Code / Cursor workspace.json
+// metadata file points to workspaceDir (directly or via a .code-workspace file).
+func vscodeWorkspaceMatches(metadata []byte, workspaceDir string) bool {
+	var record struct {
+		Folder    string `json:"folder"`
+		Workspace string `json:"workspace"`
+	}
+	if json.Unmarshal(metadata, &record) != nil {
+		return false
+	}
+	if workspaceMatches(fileURIPath(record.Folder), workspaceDir) {
+		return true
+	}
+	path := fileURIPath(record.Workspace)
+	if path == "" || !strings.EqualFold(filepath.Ext(path), ".code-workspace") {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var config struct {
+		Folders []struct{ Path, URI string }
+	}
+	if json.Unmarshal(data, &config) != nil {
+		return false
+	}
+	for _, folder := range config.Folders {
+		root := fileURIPath(folder.URI)
+		if folder.Path != "" {
+			root = folder.Path
+			if !filepath.IsAbs(root) && (runtime.GOOS != "windows" || filepath.VolumeName(root) == "") {
+				root = filepath.Join(filepath.Dir(path), root)
+			}
+		}
+		if workspaceMatches(root, workspaceDir) {
+			return true
+		}
+	}
+	return false
 }

@@ -29,6 +29,27 @@ type TranscriptLine struct {
 	ToolCalls       []ToolCall `json:"tool_calls,omitempty"`
 }
 
+func init() {
+	Register(ProviderRegistration{
+		Descriptor: ProviderDescriptor{
+			ID:                "antigravity",
+			DisplayName:       "Antigravity",
+			Kind:              "ide",
+			DefaultAlternate:  "codex",
+			TokenSource:       "transcript_tokens",
+			StorageFormat:     "sqlite+jsonl",
+			WindowExecutables: []string{"antigravity.exe", "antigravity ide.exe"},
+			Capabilities: ProviderCapabilities{
+				SessionHistory: true,
+				TokenUsage:     true,
+				CostEstimate:   true,
+				ErrorTracking:  true,
+			},
+		},
+		New: func() Harvester { return NewAntigravityHarvester() },
+	})
+}
+
 type AntigravityHarvester struct{}
 
 func NewAntigravityHarvester() *AntigravityHarvester {

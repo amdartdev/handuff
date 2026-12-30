@@ -1,8 +1,82 @@
 "use strict";
 
 const byID = (id) => document.getElementById(id);
-const agentNames = { codex: "Codex", claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" };
-const alternateAgents = { codex: "antigravity", claude: "cursor", cursor: "claude", antigravity: "codex" };
+const agentNames = {
+  antigravity: "Antigravity",
+  claude: "Claude Code",
+  codex: "Codex",
+  copilot: "GitHub Copilot",
+  cursor: "Cursor",
+  "gemini-cli": "Gemini CLI",
+  opencode: "OpenCode",
+};
+const alternateAgents = {
+  antigravity: "codex",
+  claude: "cursor",
+  codex: "antigravity",
+  copilot: "claude",
+  cursor: "claude",
+  "gemini-cli": "codex",
+  opencode: "claude",
+};
+let providersLoaded = false;
+
+function populateProviderSelects(providers) {
+  const target = byID("target");
+  const historySelect = byID("history-agent");
+  const prevTarget = target.value;
+  const prevHistory = historySelect.value;
+
+  for (const p of providers) {
+    agentNames[p.id] = p.display_name || p.id;
+    if (p.default_alternate) alternateAgents[p.id] = p.default_alternate;
+  }
+
+  target.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  placeholder.selected = !prevTarget;
+  placeholder.textContent = "Waiting for active session";
+  target.append(placeholder);
+
+  historySelect.replaceChildren();
+  const allOption = document.createElement("option");
+  allOption.value = "";
+  allOption.textContent = "All agents";
+  historySelect.append(allOption);
+
+  for (const p of providers) {
+    const label = p.display_name || p.id;
+    const tOpt = document.createElement("option");
+    tOpt.value = p.id;
+    tOpt.textContent = label;
+    target.append(tOpt);
+
+    const hOpt = document.createElement("option");
+    hOpt.value = p.id;
+    hOpt.textContent = label;
+    historySelect.append(hOpt);
+  }
+  if (prevTarget) target.value = prevTarget;
+  if (prevHistory) historySelect.value = prevHistory;
+}
+
+async function loadProviders() {
+  try {
+    const providers = await request("/api/providers");
+    if (Array.isArray(providers) && providers.length) {
+      populateProviderSelects(providers);
+      providersLoaded = true;
+    }
+  } catch {
+    if (!providersLoaded) {
+      populateProviderSelects(
+        Object.entries(agentNames).map(([id, display_name]) => ({ id, display_name, default_alternate: alternateAgents[id] }))
+      );
+    }
+  }
+}
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const numberFormat = new Intl.NumberFormat();
 const preview = byID("preview");
@@ -129,7 +203,9 @@ async function refresh() {
     byID("workspace").textContent = health.workspace;
     connection("online", "Daemon connected");
     const [status, settings] = await Promise.all([
-      request("/api/status"), request("/api/settings").catch(() => null),
+      request("/api/status"),
+      request("/api/settings").catch(() => null),
+      providersLoaded ? Promise.resolve() : loadProviders(),
     ]);
     renderStatus(status);
     if (!generating && settings) applyHandoffSettings(settings);

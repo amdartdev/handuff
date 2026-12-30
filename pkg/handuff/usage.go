@@ -52,9 +52,7 @@ type UsageQuery struct {
 // ParseUsageQuery is shared by the HTTP and CLI adapters.
 func ParseUsageQuery(agent, from, to string, limit int, beforeID int64, now time.Time) (UsageQuery, error) {
 	query := UsageQuery{Agent: agent, Limit: limit, BeforeID: beforeID, To: now.UTC()}
-	switch agent {
-	case "", "antigravity", "codex", "claude", "cursor":
-	default:
+	if agent != "" && !IsKnownProvider(agent) {
 		return query, fmt.Errorf("unknown agent %q", agent)
 	}
 	for _, bound := range []struct {
@@ -165,14 +163,14 @@ func (s *DefaultService) RecordUsage(ctx context.Context, store *UsageStore, dir
 		if state.TokensKnown {
 			tokens := sample
 			tokens.Kind = "session_tokens"
-			tokens.Source = map[string]string{"antigravity": "transcript_tokens", "codex": "rollout_total_token_usage", "claude": "transcript_message_usage"}[scan.harness]
+			tokens.Source = harvester.TokenSource(scan.harness)
 			tokens.Tokens = &state.TokensBurned
 			tokens.SourceAt = state.TokenObservedAt
 			readings = append(readings, tokens)
 		}
 		for _, window := range state.UsageLimits {
 			quota := sample
-			quota.Kind, quota.Source = "quota", "rollout_rate_limits"
+			quota.Kind, quota.Source = "quota", harvester.QuotaSource(scan.harness)
 			limit := UsageLimit(window)
 			quota.Quota, quota.SourceAt = &limit, limit.ObservedAt
 			readings = append(readings, quota)

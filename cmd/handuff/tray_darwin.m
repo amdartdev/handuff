@@ -50,12 +50,43 @@ static NSString *takeGoString(char *text) {
     [copyItem setTarget:self];
     [copyItem setEnabled:!copying];
 
+    NSString *providersRaw = takeGoString(handuffMenuProviders(handle));
+    if ([providersRaw length] > 0) {
+        NSMenuItem *toItem = [menu addItemWithTitle:@"Copy handoff to" action:nil keyEquivalent:@""];
+        [toItem setEnabled:!copying];
+        NSMenu *sub = [[[NSMenu alloc] initWithTitle:@"Copy handoff to"] autorelease];
+        [sub setAutoenablesItems:NO];
+        for (NSString *row in [providersRaw componentsSeparatedByString:@"\n"]) {
+            NSArray<NSString *> *parts = [row componentsSeparatedByString:@"\t"];
+            if ([parts count] == 2) {
+                NSMenuItem *pItem = [sub addItemWithTitle:parts[1] action:@selector(copyHandoffTo:) keyEquivalent:@""];
+                [pItem setTarget:self];
+                [pItem setRepresentedObject:parts[0]];
+                [pItem setEnabled:!copying];
+            }
+        }
+        [menu setSubmenu:sub forItem:toItem];
+    }
+
+    [menu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *quit = [menu addItemWithTitle:@"Quit Handuff" action:@selector(quit:) keyEquivalent:@"q"];
     [quit setTarget:self];
 }
 
 - (void)copyHandoff:(id)sender {
     char *target = strdup([receivingAgent UTF8String]);
+    if (target != NULL) {
+        handuffMenuCopy(handle, target);
+        free(target);
+    }
+}
+
+- (void)copyHandoffTo:(id)sender {
+    NSString *providerID = [(NSMenuItem *)sender representedObject];
+    if (providerID == nil) {
+        return;
+    }
+    char *target = strdup([providerID UTF8String]);
     if (target != NULL) {
         handuffMenuCopy(handle, target);
         free(target);

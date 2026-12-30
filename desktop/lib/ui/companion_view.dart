@@ -605,10 +605,10 @@ class SettingsPanel extends StatelessWidget {
           children: [
             _Choice<String>(
               label: 'Default receiving agent',
-              value: preferences.target?.name ?? '',
+              value: preferences.target?.id ?? '',
               items: {
                 '': 'Use application default',
-                for (final agent in Agent.values) agent.name: agent.label,
+                for (final agent in Agent.values) agent.id: agent.label,
               },
               onChanged: model.busy
                   ? null

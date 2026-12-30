@@ -1,6 +1,6 @@
 # Handuff 🪓
 
-**Handuff** is a local Go CLI that turns Antigravity, Codex, Claude Code, or Cursor session context and Git changes into a compact brief so you can switch coding agents at any time.
+**Handuff** is a local Go CLI that turns Antigravity, Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, or OpenCode session context and Git changes into a compact brief so you can switch coding agents at any time.
 
 ---
 
@@ -78,11 +78,15 @@ For example, to switch to Cursor for a review, run `handuff --target cursor` and
 ## 🛠️ Architecture Overview
 
 - **Engine**: Go binary with an embedded SQLite driver for reading the Antigravity index. Git must be available on your PATH to capture working changes.
-- **Trace Harvesters**:
-  - **Antigravity**: Matches the workspace through `conversation_summaries.db` and parses local session traces at `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`.
-  - **Codex**: Parses local rollout files in `~/.codex/sessions/` or `$CODEX_HOME/sessions/` and matches the recorded working directory.
-  - **Claude Code**: Parses local session transcripts in `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/` and matches the recorded working directory.
-  - **Cursor**: Reads the desktop app's local SQLite chat history in read-only mode and matches the workspace metadata. Set `HANDUFF_CURSOR_USER_DIR` to the Cursor `User` directory if it is outside the default OS config location. Cursor usage and billing data are unavailable in this integration.
+- **Trace Harvesters** (self-registering via `internal/harvester/registry.go`; run `handuff providers` to inspect capabilities and env overrides):
+  - **Antigravity** (`antigravity`): Matches the workspace through `conversation_summaries.db` and parses local session traces at `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`.
+  - **Claude Code** (`claude`): Parses local session transcripts in `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/` and matches the recorded working directory.
+  - **Codex** (`codex`): Parses local rollout files in `~/.codex/sessions/` or `$CODEX_HOME/sessions/` and matches the recorded working directory, including observed quota windows.
+  - **Cursor** (`cursor`): Reads the desktop app's local SQLite chat history in read-only mode and matches the workspace metadata. Set `HANDUFF_CURSOR_USER_DIR` to override the Cursor `User` directory.
+  - **Gemini CLI** (`gemini-cli`): Reads project-scoped chat sessions (`chats/*.json`, `chats/*.jsonl`, and `logs.json`) under `~/.gemini/tmp/<project_hash>/`. Set `HANDUFF_GEMINI_CLI_DIR` or `GEMINI_CLI_HOME` to override.
+  - **GitHub Copilot** (`copilot`): Reads both GitHub Copilot CLI/Desktop sessions (`~/.copilot/session-state/<id>/workspace.yaml` + `events.jsonl`, including token usage and attached folders) and VS Code / VS Code Insiders Copilot Chat sessions (`workspaceStorage/<hash>/chatSessions/`). Set `HANDUFF_COPILOT_DIR`, `COPILOT_HOME`, or `HANDUFF_VSCODE_USER_DIR` to override.
+  - **OpenCode** (`opencode`): Reads OpenCode's local SQLite database (`opencode.db`) in read-only mode, with fallback to legacy JSON storage. Set `HANDUFF_OPENCODE_DATA_DIR` or `XDG_DATA_HOME` to override.
+  - **Community Providers**: Want to add another AI coding agent? See [Contributing an AI Provider](docs/CONTRIBUTING_PROVIDERS.md) for the single-file registration pattern and conformance test suite.
   - **Git Engine**: Collects changed files plus bounded staged and unstaged patch previews.
 - **Distiller**: Summarizes prior requests, constraints, modified files, and recent errors for the receiving agent. Include what you want the agent to do when you share the brief.
 - **Output**: Native system clipboard (`atotto/clipboard`), `stdout`, or `.handuff.md`.

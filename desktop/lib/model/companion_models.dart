@@ -2,21 +2,29 @@ enum Agent {
   antigravity('Antigravity'),
   claude('Claude Code'),
   codex('Codex'),
-  cursor('Cursor');
+  copilot('GitHub Copilot'),
+  cursor('Cursor'),
+  geminiCli('Gemini CLI', 'gemini-cli'),
+  opencode('OpenCode');
 
-  const Agent(this.label);
+  const Agent(this.label, [this._identifier]);
   final String label;
+  final String? _identifier;
+  String get id => _identifier ?? name;
 
   Agent get alternate => switch (this) {
     antigravity => codex,
     codex => antigravity,
     claude => cursor,
     cursor => claude,
+    copilot => claude,
+    geminiCli => codex,
+    opencode => claude,
   };
 
   static Agent? parse(Object? value) {
     for (final agent in values) {
-      if (agent.name == value) return agent;
+      if (agent.id == value) return agent;
     }
     return null;
   }

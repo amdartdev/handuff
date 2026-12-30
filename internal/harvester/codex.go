@@ -11,6 +11,29 @@ import (
 	"time"
 )
 
+func init() {
+	Register(ProviderRegistration{
+		Descriptor: ProviderDescriptor{
+			ID:                "codex",
+			DisplayName:       "Codex",
+			Kind:              "cli",
+			DefaultAlternate:  "antigravity",
+			TokenSource:       "rollout_total_token_usage",
+			QuotaSource:       "rollout_rate_limits",
+			StorageFormat:     "jsonl",
+			EnvOverrides:      []string{"CODEX_HOME"},
+			WindowExecutables: []string{"codex.exe"},
+			Capabilities: ProviderCapabilities{
+				SessionHistory: true,
+				TokenUsage:     true,
+				QuotaLimits:    true,
+				ErrorTracking:  true,
+			},
+		},
+		New: func() Harvester { return CodexHarvester{} },
+	})
+}
+
 type CodexHarvester struct{}
 
 func (CodexHarvester) Name() string { return "codex" }

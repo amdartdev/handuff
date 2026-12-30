@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	httpadapter "handuff/internal/adapter/http"
@@ -36,7 +37,7 @@ func main() {
 	limit := cli.Int("limit", 0, "Maximum usage observations per page (default 200)")
 	beforeID := cli.Int64("before-id", 0, "Usage history cursor from next_before_id")
 	cli.Usage = func() {
-		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|serve|tray|usage|settings]")
+		fmt.Fprintln(cli.Output(), "Usage: handuff [flags] [workspace|status|providers|serve|tray|usage|settings]")
 		cli.PrintDefaults()
 	}
 	_ = cli.Parse(os.Args[1:])
@@ -65,7 +66,8 @@ func main() {
 	}
 	allowed := map[string][]string{
 		"": {"target", "workflow", "include-diff", "print", "p", "json", "out"}, "workspace": {"json"}, "status": {"json"},
-		"serve": {"port", "record-usage"}, "tray": {"target"},
+		"providers": {"json"},
+		"serve":     {"port", "record-usage"}, "tray": {"target"},
 		"usage":    {"agent", "from", "to", "limit", "before-id", "json"},
 		"settings": {"apply", "reset", "json"},
 	}
@@ -155,6 +157,9 @@ func main() {
 
 		case "status":
 			runStatus(svc, cwd, *jsonFlag)
+			return
+		case "providers":
+			runProviders(*jsonFlag)
 			return
 		case "tray":
 			target := *targetFlag
@@ -264,6 +269,37 @@ func runHandoff(svc handuff.Service, req *handuff.HandoffRequest, printToStdout,
 	}
 	fmt.Println("📋 Handoff brief copied. Paste it into your next agent's chat.")
 	fmt.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+}
+
+func runProviders(jsonOutput bool) {
+	providers := handuff.SupportedProviders()
+	if jsonOutput {
+		_ = json.NewEncoder(os.Stdout).Encode(providers)
+		return
+	}
+	fmt.Println("SUPPORTED HANDUFF PROVIDERS")
+	for _, p := range providers {
+		var caps []string
+		if p.Capabilities.SessionHistory {
+			caps = append(caps, "sessions")
+		}
+		if p.Capabilities.TokenUsage {
+			caps = append(caps, "tokens")
+		}
+		if p.Capabilities.QuotaLimits {
+			caps = append(caps, "quota")
+		}
+		if p.Capabilities.CostEstimate {
+			caps = append(caps, "cost")
+		}
+		if p.Capabilities.ErrorTracking {
+			caps = append(caps, "errors")
+		}
+		fmt.Printf("• %s (%s) [%s] · %s\n", p.DisplayName, p.ID, p.Kind, strings.Join(caps, ", "))
+		if len(p.EnvOverrides) > 0 {
+			fmt.Printf("   Env overrides: %s\n", strings.Join(p.EnvOverrides, ", "))
+		}
+	}
 }
 
 func runStatus(svc handuff.Service, cwd string, jsonOutput bool) {
